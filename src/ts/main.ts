@@ -3,7 +3,8 @@ import { Input } from './core/Input';
 import { Audio } from './core/Audio';
 import { World } from './entities/World';
 import { Renderer } from './render/Renderer';
-import { HUD, PrepareUI, ResultUI } from './ui/UI';
+import { HUD, PrepareUI, ResultUI, InventoryPanel } from './ui/UI';
+import { MobileControls } from './ui/MobileControls';
 import { WEAPONS, ALL_ITEMS } from './data/index';
 import { LoadoutData } from './entities/PlayerData';
 import { lineOfSight } from './ai/vision';
@@ -14,14 +15,19 @@ const canvas = document.getElementById('game') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
 canvas.width = window.innerWidth;
 canvas.height = window.innerHeight;
-window.addEventListener('resize', () => {
+
+function resize() {
   canvas.width = window.innerWidth;
   canvas.height = window.innerHeight;
-});
+  if (mobileControls) mobileControls.repositionButtons(canvas.width, canvas.height);
+}
+window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', () => setTimeout(resize, 100));
 
 const audio = new Audio();
 audio.resume();
 const input = new Input(canvas);
+const mobileControls = input.isTouchDevice ? new MobileControls(canvas, input) : null;
 
 let phase: Phase = 'prepare';
 let world: World | null = null;
@@ -29,12 +35,14 @@ const renderer = new Renderer(ctx, canvas);
 const hud = new HUD();
 const prepareUI = new PrepareUI(audio);
 const resultUI = new ResultUI();
+const inventoryPanel = new InventoryPanel();
+let bagOpen = false;
 
 let currentLoadout: LoadoutData = {
   weaponId: 'pistol',
-  armorIds: [],
-  ammo: { '9mm': 36 },
-  medkitIds: ['medkit_basic'],
+  armorIds: ['body_kevlar'],
+  ammo: { '9mm': 60, '5.56': 0, '12g': 0, '7.62': 0 },
+  medkitIds: ['medkit_basic', 'medkit_basic'],
 };
 
 let remainingTime = 360;
@@ -50,12 +58,15 @@ function startSession() {
   world.startNewSession(currentLoadout);
   ctx.canvas.width = window.innerWidth;
   ctx.canvas.height = window.innerHeight;
+  if (mobileControls) mobileControls.repositionButtons(canvas.width, canvas.height);
   (world as any).__ctx = ctx;
   remainingTime = 360;
   extractProgress = 0;
   isExtracting = false;
+  bagOpen = false;
   prepareUI.consumeForSession(currentLoadout);
   phase = 'infiltrate';
+  if (mobileControls) mobileControls.setVisible(true);
   audio.extractionStart();
 }
 
@@ -94,12 +105,23 @@ function finishSession(success: boolean) {
     lost,
   };
   phase = 'result';
+  if (mobileControls) mobileControls.setVisible(false);
 }
 
 function update(dt: number) {
+  input.update(dt);
+
+  if (mobileControls) {
+    const vx = input.virtualMoveX;
+    const vy = input.virtualMoveY;
+    if (vy < -0.3) input.pressVirtualKey('w'); else input.releaseVirtualKey('w');
+    if (vy > 0.3) input.pressVirtualKey('s'); else input.releaseVirtualKey('s');
+    if (vx < -0.3) input.pressVirtualKey('a'); else input.releaseVirtualKey('a');
+    if (vx > 0.3) input.pressVirtualKey('d'); else input.releaseVirtualKey('d');
+  }
+
   if (phase === 'prepare') {
-    // handle keys
-    // 1-9 to select
+    if (mobileControls) mobileControls.setVisible(false);
     for (let i = 1; i <= 9; i++) {
       if (input.wasPressed(String(i))) {
         prepareUI.selectLoadout(currentLoadout, String(i));
@@ -109,6 +131,22 @@ function update(dt: number) {
       startSession();
     }
   } else if (phase === 'infiltrate' && world) {
+    if (input.wasPressed('tab') || input.wasPressed('escape')) {
+      bagOpen = !bagOpen;
+      if (mobileControls) mobileControls.setVisible(!bagOpen);
+    }
+    if (bagOpen) {
+      if (input.mouseJustPressed) {
+        inventoryPanel.handleClick(world, input.mouseX, input.mouseY);
+      }
+      input.endFrame();
+      return;
+    }
+
+    if (input.wasPressed('medkit')) {
+      world.useMedkit();
+    }
+
     remainingTime -= dt;
     if (remainingTime <= 0) {
       remainingTime = 0;
@@ -167,7 +205,11 @@ function render(alpha: number) {
     prepareUI.draw(ctx, canvas.width, canvas.height, currentLoadout);
   } else if (phase === 'infiltrate' && world) {
     renderer.draw(world);
-    renderer.drawMinimap(world, canvas.width - 170, canvas.height - 200, 150);
+
+    const W = canvas.width;
+    const H = canvas.height;
+    const miniSize = Math.min(150, Math.max(100, Math.min(W, H) * 0.2));
+    renderer.drawMinimap(world, W - miniSize - 16, Math.max(20, H * 0.12), miniSize);
 
     let hint: string | null = null;
     if (interactingContainer) {
@@ -177,15 +219,32 @@ function render(alpha: number) {
       hint = '撤离区 · 保持不动持续读条';
     }
     hud.drawInfiltrate(world, remainingTime, isExtracting, extractProgress, hint);
+
+    if (bagOpen) {
+      inventoryPanel.draw(ctx, canvas.width, canvas.height, world, input.mouseX, input.mouseY, {
+        onSwitchWeapon: (wid: string) => world!.switchWeapon(wid),
+        onSwitchArmor: (aid: string) => world!.switchArmor(aid),
+        onUseMedkit: () => world!.useMedkit(),
+      });
+    }
+
+    if (mobileControls && !bagOpen) {
+      mobileControls.draw(ctx);
+    }
   } else if (phase === 'result' && lastResult) {
     resultUI.draw(ctx, canvas.width, canvas.height, lastResult.success, lastResult.lootValue, lastResult.kills, lastResult.survivedTime, lastResult.kept, lastResult.lost);
   }
 
-  // FPS
-  ctx.fillStyle = '#444';
+  ctx.fillStyle = bagOpen ? '#fbbf24' : '#444';
   ctx.font = '11px monospace';
   ctx.textAlign = 'left';
   ctx.fillText(`${loop.fps} FPS  |  步长 60Hz`, 10, 16);
+  if (bagOpen) {
+    ctx.fillStyle = '#fbbf24';
+    ctx.font = 'bold 14px monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText('⏸ 游戏暂停中', canvas.width - 12, 16);
+  }
 }
 
 const loop = new GameLoop(update, render);

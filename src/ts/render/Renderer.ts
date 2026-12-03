@@ -112,6 +112,22 @@ export class Renderer {
     ctx.stroke();
     ctx.fillStyle = '#1a1a1a';
     ctx.beginPath(); ctx.arc(0, -1, 4, 0, Math.PI * 2); ctx.fill();
+
+    const bw = 36;
+    const hpPct = Math.max(0, world.player.hp / world.player.maxHp);
+    const armPct = world.player.armorMax > 0 ? Math.max(0, world.player.armor / world.player.armorMax) : 0;
+
+    ctx.fillStyle = 'rgba(0,0,0,0.75)';
+    ctx.fillRect(-bw / 2 - 1, -36, bw + 2, 6);
+    ctx.fillStyle = hpPct > 0.5 ? '#22c55e' : hpPct > 0.25 ? '#eab308' : '#ef4444';
+    ctx.fillRect(-bw / 2, -35, bw * hpPct, 4);
+
+    if (armPct > 0) {
+      ctx.fillStyle = 'rgba(0,0,0,0.75)';
+      ctx.fillRect(-bw / 2 - 1, -44, bw + 2, 5);
+      ctx.fillStyle = '#3b82f6';
+      ctx.fillRect(-bw / 2, -43, bw * armPct, 3);
+    }
     ctx.restore();
   }
 
@@ -154,12 +170,10 @@ export class Renderer {
       ctx.beginPath(); ctx.arc(0, -1, 4, 0, Math.PI * 2); ctx.fill();
 
       const hpPct = e.hp / e.maxHp;
-      ctx.fillStyle = 'rgba(0,0,0,0.7)';
-      ctx.fillRect(-16, -22, 32, 5);
+      ctx.fillStyle = 'rgba(0,0,0,0.75)';
+      ctx.fillRect(-18, -28, 36, 5);
       ctx.fillStyle = hpPct > 0.5 ? '#22c55e' : hpPct > 0.25 ? '#eab308' : '#ef4444';
-      ctx.fillRect(-16, -22, 32 * hpPct, 5);
-      ctx.strokeStyle = '#000'; ctx.lineWidth = 1;
-      ctx.strokeRect(-16, -22, 32, 5);
+      ctx.fillRect(-17, -27, 34 * hpPct, 3);
 
       if (e.state === 'alert') {
         ctx.fillStyle = '#fbbf24';

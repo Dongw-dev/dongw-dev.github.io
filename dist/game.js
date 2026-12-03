@@ -71,8 +71,15 @@ var Input = class {
     this.mouseDown = false;
     this.mouseJustPressed = false;
     this.mouseJustReleased = false;
+    this.virtualMoveX = 0;
+    this.virtualMoveY = 0;
+    this.isTouchDevice = false;
     this.justPressedSet = /* @__PURE__ */ new Set();
     this.justReleasedSet = /* @__PURE__ */ new Set();
+    this.touchStartTime = 0;
+    this.longPressTriggered = false;
+    this.aimingTouchId = null;
+    this.isTouchDevice = "ontouchstart" in window || navigator.maxTouchPoints > 0;
     window.addEventListener("keydown", (e) => {
       const k = e.key.toLowerCase();
       if (!this.keys.has(k)) this.justPressedSet.add(k);
@@ -104,6 +111,72 @@ var Input = class {
       }
     });
     canvas2.addEventListener("contextmenu", (e) => e.preventDefault());
+    canvas2.addEventListener("touchstart", (e) => this.handleTouchStart(e, canvas2), { passive: false });
+    canvas2.addEventListener("touchmove", (e) => this.handleTouchMove(e, canvas2), { passive: false });
+    canvas2.addEventListener("touchend", (e) => this.handleTouchEnd(e), { passive: false });
+    canvas2.addEventListener("touchcancel", (e) => this.handleTouchEnd(e), { passive: false });
+  }
+  handleTouchStart(e, canvas2) {
+    e.preventDefault();
+    if (this.aimingTouchId === null && e.touches.length > 0) {
+      const t = e.touches[0];
+      this.aimingTouchId = t.identifier;
+      const r = canvas2.getBoundingClientRect();
+      this.mouseX = t.clientX - r.left;
+      this.mouseY = t.clientY - r.top;
+      this.touchStartTime = performance.now();
+      this.longPressTriggered = false;
+    }
+  }
+  handleTouchMove(e, canvas2) {
+    e.preventDefault();
+    if (this.aimingTouchId !== null) {
+      for (let i = 0; i < e.touches.length; i++) {
+        const t = e.touches[i];
+        if (t.identifier === this.aimingTouchId) {
+          const r = canvas2.getBoundingClientRect();
+          this.mouseX = t.clientX - r.left;
+          this.mouseY = t.clientY - r.top;
+          break;
+        }
+      }
+    }
+  }
+  handleTouchEnd(e) {
+    e.preventDefault();
+    if (this.aimingTouchId !== null) {
+      const stillAiming = Array.from(e.touches).some((t) => t.identifier === this.aimingTouchId);
+      if (!stillAiming) {
+        if (this.longPressTriggered) {
+          this.mouseDown = false;
+          this.mouseJustReleased = true;
+        } else {
+          this.mouseJustPressed = true;
+          this.mouseDown = false;
+        }
+        this.aimingTouchId = null;
+        this.longPressTriggered = false;
+      }
+    }
+  }
+  update(dt) {
+    if (this.aimingTouchId !== null && !this.longPressTriggered) {
+      if (performance.now() - this.touchStartTime > 350) {
+        this.longPressTriggered = true;
+        this.mouseDown = true;
+        this.mouseJustPressed = true;
+      }
+    }
+  }
+  pressVirtualKey(key) {
+    if (!this.keys.has(key)) {
+      this.justPressedSet.add(key);
+    }
+    this.keys.add(key);
+  }
+  releaseVirtualKey(key) {
+    this.keys.delete(key);
+    this.justReleasedSet.add(key);
   }
   endFrame() {
     this.justPressedSet.clear();
@@ -236,6 +309,12 @@ var Audio = class {
 };
 
 // src/ts/data/index.ts
+var RARITY_COLORS = {
+  common: "#9ca3af",
+  rare: "#3b82f6",
+  epic: "#a855f7",
+  legendary: "#f59e0b"
+};
 var WEAPONS = {
   pistol: {
     id: "pistol",
@@ -791,6 +870,7 @@ var PlayerData = class {
     this.armorMax = 0;
     this.armorReduction = 0;
     this.armorHeadReduction = 0;
+    this.currentArmorId = "";
     this.currentAmmo = 0;
     this.reserveAmmo = 0;
     this.weaponId = "";
@@ -801,6 +881,7 @@ var PlayerData = class {
     this.speed = 180;
     this.r = 12;
     this.invulnAfterHit = 0;
+    this.useMedkitTimer = 0;
   }
   useLoadout(loadout) {
     this.weaponId = loadout.weaponId;
@@ -810,6 +891,8 @@ var PlayerData = class {
     const needed = (loadout.ammo[wdef.ammoType] ?? 0) - wdef.magSize;
     this.reserveAmmo = Math.max(0, needed);
     let maxArmor = 0, redBody = 0, redHead = 0;
+    const primaryArmorId = loadout.armorIds.length > 0 ? loadout.armorIds[0] : "";
+    this.currentArmorId = primaryArmorId;
     for (const aid of loadout.armorIds) {
       const a = WEAPONS[aid] || ARMORS[aid];
       if (!a) continue;
@@ -824,12 +907,31 @@ var PlayerData = class {
     this.armorHeadReduction = redHead;
     this.hp = this.maxHp;
   }
+  equipArmor(armorId) {
+    const def = ARMORS[armorId];
+    if (!def) return;
+    this.currentArmorId = armorId;
+    this.armorMax = def.durability;
+    this.armor = def.durability;
+    this.armorReduction = def.bodyReduction;
+    this.armorHeadReduction = def.headReduction;
+  }
+  unequipArmor() {
+    this.currentArmorId = "";
+    this.armorMax = 0;
+    this.armor = 0;
+    this.armorReduction = 0;
+    this.armorHeadReduction = 0;
+  }
 };
 var Inventory = class {
   constructor() {
     this.entries = [];
     this.w = 6;
     this.h = 4;
+  }
+  getItem(id) {
+    return WEAPONS[id] || ARMORS[id] || AMMOS[id] || MEDKITS[id] || null;
   }
   findFirstEmptySlot(w, h) {
     for (let y = 0; y + h <= this.h; y++) {
@@ -842,26 +944,88 @@ var Inventory = class {
   fitsAt(x, y, w, h) {
     if (x + w > this.w || y + h > this.h) return false;
     for (const e of this.entries) {
-      const iw = this.getItem(e.itemId).width;
-      const ih = this.getItem(e.itemId).height;
+      const def = this.getItem(e.itemId);
+      if (!def) continue;
+      const iw = def.width, ih = def.height;
       if (x < e.x + iw && x + w > e.x && y < e.y + ih && y + h > e.y) return false;
     }
     return true;
   }
-  getItem(id) {
-    return WEAPONS[id] || ARMORS[id] || AMMOS[id] || MEDKITS[id];
-  }
   add(itemId, qty = 1) {
     const def = this.getItem(itemId);
+    if (!def) return false;
+    if (def.kind === "ammo" || def.kind === "medkit") {
+      for (const e of this.entries) {
+        if (e.itemId === itemId) {
+          e.qty += qty;
+          return true;
+        }
+      }
+    }
     const slot = this.findFirstEmptySlot(def.width, def.height);
     if (!slot) return false;
     this.entries.push({ itemId, qty, x: slot.x, y: slot.y });
     return true;
   }
+  removeItem(itemId, qty = 1) {
+    for (let i = 0; i < this.entries.length; i++) {
+      const e = this.entries[i];
+      if (e.itemId === itemId) {
+        e.qty -= qty;
+        if (e.qty <= 0) this.entries.splice(i, 1);
+        return true;
+      }
+    }
+    return false;
+  }
+  countItem(itemId) {
+    let total = 0;
+    for (const e of this.entries) if (e.itemId === itemId) total += e.qty;
+    return total;
+  }
+  countAmmoByType(ammoType) {
+    let total = 0;
+    for (const e of this.entries) {
+      const def = this.getItem(e.itemId);
+      if (def && def.kind === "ammo" && def.ammoType === ammoType) {
+        total += e.qty;
+      }
+    }
+    return total;
+  }
+  findWeaponEntry(weaponId) {
+    for (const e of this.entries) if (e.itemId === weaponId) return e;
+    return null;
+  }
+  hasWeapon(weaponId) {
+    return this.findWeaponEntry(weaponId) !== null;
+  }
+  removeWeapon(weaponId) {
+    for (let i = 0; i < this.entries.length; i++) {
+      const def = this.getItem(this.entries[i].itemId);
+      if (def && def.kind === "weapon") {
+        this.entries.splice(i, 1);
+        return true;
+      }
+    }
+    return false;
+  }
+  removeAllWeapons() {
+    const removed = [];
+    for (let i = this.entries.length - 1; i >= 0; i--) {
+      const def = this.getItem(this.entries[i].itemId);
+      if (def && def.kind === "weapon") {
+        removed.push(this.entries[i].itemId);
+        this.entries.splice(i, 1);
+      }
+    }
+    return removed;
+  }
   getWeight() {
     let w = 0;
     for (const e of this.entries) {
       const def = this.getItem(e.itemId);
+      if (!def) continue;
       if (def.kind === "armor") w += def.weight * e.qty;
       else if (def.kind === "ammo") w += 0.3 * e.qty;
       else if (def.kind === "weapon") w += 1.2;
@@ -1101,6 +1265,7 @@ var World = class {
     this.firingThisFrame = false;
     this.playerInventory = new Inventory();
     for (const mid of loadout.medkitIds) this.playerInventory.add(mid, 1);
+    this.player.equipArmor(loadout.armorIds[0] ?? "");
     const enemyCount = 8 + Math.floor(Math.random() * 6);
     const enemyPools = ["rusher", "rifleman", "sniper"];
     for (let i = 0; i < enemyCount; i++) {
@@ -1246,6 +1411,69 @@ var World = class {
     p.isReloading = true;
     p.reloadTimer = wdef.reloadTime;
     this.audio.reload();
+  }
+  switchWeapon(newWeaponId) {
+    const p = this.player;
+    if (p.weaponId === newWeaponId) return false;
+    if (!WEAPONS[newWeaponId]) return false;
+    if (!this.playerInventory.hasWeapon(newWeaponId)) return false;
+    const newWdef = WEAPONS[newWeaponId];
+    const oldWdef = WEAPONS[p.weaponId];
+    this.playerInventory.removeItem(newWeaponId, 1);
+    if (!this.playerInventory.add(p.weaponId, 1)) {
+      this.playerInventory.add(newWeaponId, 1);
+      return false;
+    }
+    const newReserveFromBag = this.playerInventory.countAmmoByType(newWdef.ammoType);
+    p.weaponId = newWeaponId;
+    p.ammoType = newWdef.ammoType;
+    p.isReloading = false;
+    p.reloadTimer = 0;
+    p.fireCooldown = 0.25;
+    p.currentAmmo = newWdef.magSize;
+    const carryOver = Math.min(p.reserveAmmo, newReserveFromBag);
+    p.reserveAmmo = newReserveFromBag - carryOver;
+    if (carryOver > 0) {
+      const ammoId = Object.keys(AMMOS).find((k) => AMMOS[k].ammoType === newWdef.ammoType);
+      if (ammoId) this.playerInventory.removeItem(ammoId, carryOver);
+    }
+    return true;
+  }
+  switchArmor(newArmorId) {
+    const p = this.player;
+    if (!newArmorId) {
+      if (p.currentArmorId) {
+        const oldId2 = p.currentArmorId;
+        p.unequipArmor();
+        this.playerInventory.add(oldId2, 1);
+        return true;
+      }
+      return false;
+    }
+    if (p.currentArmorId === newArmorId) return false;
+    if (!ARMORS[newArmorId]) return false;
+    const oldId = p.currentArmorId;
+    p.unequipArmor();
+    if (!this.playerInventory.removeItem(newArmorId, 1)) {
+      return false;
+    }
+    if (oldId) this.playerInventory.add(oldId, 1);
+    p.equipArmor(newArmorId);
+    return true;
+  }
+  useMedkit() {
+    const p = this.player;
+    if (p.hp >= p.maxHp) return false;
+    const medkitEntry = this.playerInventory.entries.find((e) => MEDKITS[e.itemId]);
+    if (!medkitEntry) return false;
+    const def = MEDKITS[medkitEntry.itemId];
+    medkitEntry.qty -= 1;
+    if (medkitEntry.qty <= 0) {
+      const idx = this.playerInventory.entries.indexOf(medkitEntry);
+      this.playerInventory.entries.splice(idx, 1);
+    }
+    p.hp = Math.min(p.maxHp, p.hp + def.healAmount);
+    return true;
   }
   fire() {
     const p = this.player;
@@ -1660,6 +1888,19 @@ var Renderer = class {
     ctx2.beginPath();
     ctx2.arc(0, -1, 4, 0, Math.PI * 2);
     ctx2.fill();
+    const bw = 36;
+    const hpPct = Math.max(0, world2.player.hp / world2.player.maxHp);
+    const armPct = world2.player.armorMax > 0 ? Math.max(0, world2.player.armor / world2.player.armorMax) : 0;
+    ctx2.fillStyle = "rgba(0,0,0,0.75)";
+    ctx2.fillRect(-bw / 2 - 1, -36, bw + 2, 6);
+    ctx2.fillStyle = hpPct > 0.5 ? "#22c55e" : hpPct > 0.25 ? "#eab308" : "#ef4444";
+    ctx2.fillRect(-bw / 2, -35, bw * hpPct, 4);
+    if (armPct > 0) {
+      ctx2.fillStyle = "rgba(0,0,0,0.75)";
+      ctx2.fillRect(-bw / 2 - 1, -44, bw + 2, 5);
+      ctx2.fillStyle = "#3b82f6";
+      ctx2.fillRect(-bw / 2, -43, bw * armPct, 3);
+    }
     ctx2.restore();
   }
   drawEnemiesWorld(world2) {
@@ -1706,13 +1947,10 @@ var Renderer = class {
       ctx2.arc(0, -1, 4, 0, Math.PI * 2);
       ctx2.fill();
       const hpPct = e.hp / e.maxHp;
-      ctx2.fillStyle = "rgba(0,0,0,0.7)";
-      ctx2.fillRect(-16, -22, 32, 5);
+      ctx2.fillStyle = "rgba(0,0,0,0.75)";
+      ctx2.fillRect(-18, -28, 36, 5);
       ctx2.fillStyle = hpPct > 0.5 ? "#22c55e" : hpPct > 0.25 ? "#eab308" : "#ef4444";
-      ctx2.fillRect(-16, -22, 32 * hpPct, 5);
-      ctx2.strokeStyle = "#000";
-      ctx2.lineWidth = 1;
-      ctx2.strokeRect(-16, -22, 32, 5);
+      ctx2.fillRect(-17, -27, 34 * hpPct, 3);
       if (e.state === "alert") {
         ctx2.fillStyle = "#fbbf24";
         ctx2.font = "bold 14px monospace";
@@ -1993,49 +2231,60 @@ var HUD = class {
     const ctx2 = world2["__ctx"];
     if (!ctx2) return;
     const W = ctx2.canvas.width;
+    const H = ctx2.canvas.height;
+    const smallScreen = W < 900 || H < 650;
+    const scale = smallScreen ? Math.min(W / 800, H / 600) : 1;
     const p = world2.player;
-    bar(ctx2, 20, W - 160, 220, 18, p.hp / p.maxHp, "#ef4444", `${Math.round(p.hp)}/${p.maxHp}`);
-    bar(ctx2, 20, W - 134, 220, 14, p.armor / Math.max(1, p.armorMax), "#3b82f6", p.armorMax > 0 ? `\u62A4\u7532 ${Math.round(p.armor)}/${p.armorMax}` : "\u65E0\u62A4\u7532");
+    const pad = smallScreen ? 12 : 20;
+    const barW = smallScreen ? Math.min(200, W * 0.35) : 220;
+    const barH = smallScreen ? 14 : 18;
+    const fontBase = smallScreen ? 1 : 1;
+    const hpY = H - (smallScreen ? 148 : 160);
+    const armorY = H - (smallScreen ? 128 : 134);
+    bar(ctx2, pad, hpY, barW, barH, p.hp / p.maxHp, "#ef4444", `${Math.round(p.hp)}/${p.maxHp}`);
+    bar(ctx2, pad, armorY, barW, smallScreen ? 11 : 14, p.armor / Math.max(1, p.armorMax), "#3b82f6", p.armorMax > 0 ? `\u62A4\u7532 ${Math.round(p.armor)}/${p.armorMax}` : "\u65E0\u62A4\u7532");
     const wdef = WEAPONS[p.weaponId];
     const ammoStr = p.isReloading ? `\u6362\u5F39\u4E2D ${p.reloadTimer.toFixed(1)}s` : `${p.currentAmmo} / ${p.reserveAmmo}`;
     ctx2.fillStyle = "#e5e7eb";
-    ctx2.font = "bold 20px monospace";
+    ctx2.font = `bold ${Math.round(18 * scale)}px monospace`;
     ctx2.textAlign = "left";
-    ctx2.fillText(wdef.name, 20, W - 95);
-    ctx2.font = "16px monospace";
-    ctx2.fillText(ammoStr, 20, W - 75);
+    ctx2.fillText(wdef.name, pad, H - (smallScreen ? 95 : 95));
+    ctx2.font = `${Math.round(14 * scale)}px monospace`;
+    ctx2.fillText(ammoStr, pad, H - (smallScreen ? 78 : 75));
     const weight = world2.playerInventory.getWeight();
     const speedMult = 1 - Math.min(0.35, weight / 30);
     ctx2.fillStyle = "#9ca3af";
-    ctx2.font = "12px monospace";
-    ctx2.fillText(`\u8D1F\u91CD ${weight.toFixed(1)}kg  \u901F\u5EA6 ${Math.round(speedMult * 100)}%`, 20, W - 55);
+    ctx2.font = `${Math.round(11 * scale)}px monospace`;
+    ctx2.fillText(`\u8D1F\u91CD ${weight.toFixed(1)}kg  \u901F\u5EA6 ${Math.round(speedMult * 100)}%`, pad, H - (smallScreen ? 58 : 55));
     const mmMin = Math.floor(remainingTime2 / 60);
     const mmSec = Math.floor(remainingTime2 % 60);
     const timeStr = `${mmMin.toString().padStart(2, "0")}:${mmSec.toString().padStart(2, "0")}`;
     ctx2.fillStyle = remainingTime2 < 60 ? "#ef4444" : "#e5e7eb";
-    ctx2.font = "bold 28px monospace";
+    ctx2.font = `bold ${Math.round(smallScreen ? 22 : 28)}px monospace`;
     ctx2.textAlign = "center";
-    ctx2.fillText(timeStr, W / 2, W - 140);
+    ctx2.fillText(timeStr, W / 2, H - (smallScreen ? 120 : 140));
     ctx2.fillStyle = "#9ca3af";
-    ctx2.font = "13px monospace";
-    ctx2.fillText(`\u51FB\u6740 ${world2.sessionKills}  \u6218\u5229\u54C1 \xA5${world2.sessionLootValue}`, W / 2, W - 110);
+    ctx2.font = `${Math.round(smallScreen ? 11 : 13)}px monospace`;
+    ctx2.fillText(`\u51FB\u6740 ${world2.sessionKills}  \u6218\u5229\u54C1 \xA5${world2.sessionLootValue}`, W / 2, H - (smallScreen ? 98 : 110));
     if (extracting) {
-      const barW = 300, barH = 24;
-      const bx = W / 2 - barW / 2, by = W / 2 - barH / 2 + 40;
+      const barW2 = smallScreen ? Math.min(260, W * 0.6) : 300;
+      const barH2 = smallScreen ? 20 : 24;
+      const bx = W / 2 - barW2 / 2, by = H / 2 - barH2 / 2 + 40;
       ctx2.fillStyle = "rgba(0,0,0,0.8)";
-      ctx2.fillRect(bx - 10, by - 20, barW + 20, barH + 40);
+      ctx2.fillRect(bx - 10, by - 20, barW2 + 20, barH2 + 40);
       ctx2.strokeStyle = "#22c55e";
       ctx2.lineWidth = 2;
-      ctx2.strokeRect(bx - 10, by - 20, barW + 20, barH + 40);
-      bar(ctx2, bx, by, barW, barH, extractProgress2, "#22c55e", `\u64A4\u79BB\u4E2D ${(extractProgress2 * 5).toFixed(1)}s`);
+      ctx2.strokeRect(bx - 10, by - 20, barW2 + 20, barH2 + 40);
+      bar(ctx2, bx, by, barW2, barH2, extractProgress2, "#22c55e", `\u64A4\u79BB\u4E2D ${(extractProgress2 * 5).toFixed(1)}s`);
     }
     if (interactHint) {
       ctx2.fillStyle = "rgba(0,0,0,0.7)";
-      ctx2.fillRect(W / 2 - 150, W / 2 - 80, 300, 30);
+      const hintW = smallScreen ? Math.min(280, W * 0.7) : 300;
+      ctx2.fillRect(W / 2 - hintW / 2, H / 2 - 80, hintW, 30);
       ctx2.fillStyle = "#fbbf24";
-      ctx2.font = "bold 14px monospace";
+      ctx2.font = `bold ${Math.round(smallScreen ? 12 : 14)}px monospace`;
       ctx2.textAlign = "center";
-      ctx2.fillText(interactHint, W / 2, W / 2 - 62);
+      ctx2.fillText(interactHint, W / 2, H / 2 - 62);
     }
   }
 };
@@ -2227,30 +2476,517 @@ var ResultUI = class {
     ctx2.fillText("\u6309 [ENTER] \u8FD4\u56DE\u51C6\u5907\u754C\u9762", W / 2, H - 80);
   }
 };
+var InventoryPanel = class {
+  constructor() {
+    this.hoveredEntry = null;
+    this.panelRect = { x: 0, y: 0, w: 0, h: 0 };
+    this.gridRect = { x: 0, y: 0, cell: 0 };
+    this.actions = null;
+    this.cellSize = 64;
+    this.padding = 8;
+  }
+  draw(ctx2, W, H, world2, mouseX, mouseY, actions) {
+    this.actions = actions;
+    const inv = world2.playerInventory;
+    const p = world2.player;
+    const wdef = WEAPONS[p.weaponId];
+    const smallScreen = W < 960 || H < 600;
+    const maxPanelW = Math.min(W - 20, smallScreen ? W - 16 : 960);
+    const maxPanelH = Math.min(H - 20, smallScreen ? H - 16 : 560);
+    const equipPanelW = smallScreen ? Math.min(200, maxPanelW * 0.32) : 320;
+    const availForGridW = maxPanelW - equipPanelW - 40;
+    const availForGridH = maxPanelH - 130;
+    const cellW = Math.floor(availForGridW / inv.w);
+    const cellH = Math.floor(availForGridH / inv.h);
+    const cellSize = Math.max(36, Math.min(64, Math.min(cellW, cellH)));
+    this.cellSize = cellSize;
+    const gridW = inv.w * cellSize + this.padding * 2;
+    const gridH = inv.h * cellSize + this.padding * 2;
+    const gridPanelW = gridW + 20;
+    const bw = Math.min(maxPanelW, equipPanelW + gridPanelW + 20);
+    const bh = Math.min(maxPanelH, 70 + Math.max(240, gridH) + 60);
+    const bx = (W - bw) / 2, by = (H - bh) / 2;
+    this.panelRect = { x: bx, y: by, w: bw, h: bh };
+    ctx2.fillStyle = "rgba(0,0,0,0.78)";
+    ctx2.fillRect(0, 0, W, H);
+    ctx2.fillStyle = "#1a1d24";
+    ctx2.fillRect(bx, by, bw, bh);
+    ctx2.strokeStyle = "#fbbf24";
+    ctx2.lineWidth = 3;
+    ctx2.strokeRect(bx + 1.5, by + 1.5, bw - 3, bh - 3);
+    ctx2.fillStyle = "#fbbf24";
+    ctx2.font = "bold 22px monospace";
+    ctx2.textAlign = "center";
+    ctx2.textBaseline = "top";
+    ctx2.fillText("\u80CC\u5305 \xB7 \u6309 [TAB] \u5173\u95ED", W / 2, by + 14);
+    this.drawEquipped(ctx2, bx + 20, by + 60, p, wdef, inv);
+    const gridX = bx + 20 + equipPanelW + 20;
+    const gridY = by + 60;
+    this.drawGrid(ctx2, gridX, gridY, inv, p, mouseX, mouseY);
+    this.drawFooter(ctx2, bx, by, bw, bh, world2, wdef);
+  }
+  drawEquipped(ctx2, x, y, p, wdef, inv) {
+    const panelW = 320;
+    const armorId = p.currentArmorId;
+    const armorDef = armorId ? ARMORS[armorId] : null;
+    ctx2.fillStyle = "#242830";
+    ctx2.fillRect(x, y, panelW, 240);
+    ctx2.strokeStyle = "#3b4252";
+    ctx2.lineWidth = 2;
+    ctx2.strokeRect(x + 1, y + 1, panelW - 2, 238);
+    ctx2.fillStyle = "#e5e7eb";
+    ctx2.font = "bold 16px monospace";
+    ctx2.textAlign = "left";
+    ctx2.textBaseline = "top";
+    ctx2.fillText("\u5F53\u524D\u88C5\u5907", x + 12, y + 10);
+    ctx2.fillStyle = "#9ca3af";
+    ctx2.font = "bold 13px monospace";
+    ctx2.fillText("\u6B66\u5668", x + 12, y + 44);
+    ctx2.fillStyle = "#0b0d12";
+    ctx2.fillRect(x + 12, y + 62, 90, 60);
+    ctx2.strokeStyle = "#fbbf24";
+    ctx2.lineWidth = 2;
+    ctx2.strokeRect(x + 12, y + 62, 90, 60);
+    ctx2.fillStyle = wdef.color;
+    ctx2.font = "28px monospace";
+    ctx2.textAlign = "center";
+    ctx2.textBaseline = "middle";
+    ctx2.fillText(wdef.icon, x + 57, y + 92);
+    ctx2.fillStyle = "#fbbf24";
+    ctx2.font = "bold 15px monospace";
+    ctx2.textAlign = "left";
+    ctx2.textBaseline = "top";
+    ctx2.fillText(wdef.name, x + 112, y + 62);
+    ctx2.fillStyle = "#9ca3af";
+    ctx2.font = "12px monospace";
+    ctx2.fillText(`\u5F39\u836F ${wdef.magSize}/${wdef.magSize}  \u4F24\u5BB3 ${wdef.damage}`, x + 112, y + 84);
+    ctx2.fillText(`\u5C04\u901F ${wdef.rpm} RPM  \u6362\u5F39 ${wdef.reloadTime}s`, x + 112, y + 102);
+    const curStr = `\u5F39\u5323 ${p.currentAmmo}  \u5907\u5F39 ${p.reserveAmmo}  |  \u7C7B\u578B ${p.ammoType}`;
+    ctx2.fillStyle = p.reserveAmmo === 0 && p.currentAmmo === 0 ? "#ef4444" : "#22c55e";
+    ctx2.font = "bold 12px monospace";
+    ctx2.fillText(curStr, x + 112, y + 122);
+    ctx2.fillStyle = "#9ca3af";
+    ctx2.font = "bold 13px monospace";
+    ctx2.fillText("\u62A4\u7532", x + 12, y + 138);
+    if (armorDef) {
+      ctx2.fillStyle = "#0b0d12";
+      ctx2.fillRect(x + 12, y + 154, 90, 60);
+      ctx2.strokeStyle = "#3b82f6";
+      ctx2.lineWidth = 2;
+      ctx2.strokeRect(x + 12, y + 154, 90, 60);
+      ctx2.fillStyle = RARITY_COLORS[armorDef.rarity];
+      ctx2.font = "28px monospace";
+      ctx2.textAlign = "center";
+      ctx2.textBaseline = "middle";
+      ctx2.fillText(armorDef.icon, x + 57, y + 184);
+      ctx2.fillStyle = "#3b82f6";
+      ctx2.font = "bold 15px monospace";
+      ctx2.textAlign = "left";
+      ctx2.textBaseline = "top";
+      ctx2.fillText(armorDef.name, x + 112, y + 156);
+      ctx2.fillStyle = "#9ca3af";
+      ctx2.font = "12px monospace";
+      ctx2.fillText(`\u8010\u4E45 ${armorDef.durability}  \u8EAB\u4F53\u51CF\u4F24 ${Math.round(armorDef.bodyReduction * 100)}%`, x + 112, y + 180);
+      ctx2.fillText(`\u5934\u90E8\u51CF\u4F24 ${Math.round(armorDef.headReduction * 100)}%  \u91CD\u91CF ${armorDef.weight}kg`, x + 112, y + 198);
+    } else {
+      ctx2.fillStyle = "#1a1d24";
+      ctx2.fillRect(x + 12, y + 154, 90, 60);
+      ctx2.strokeStyle = "#2a2f3a";
+      ctx2.lineWidth = 2;
+      ctx2.setLineDash([4, 3]);
+      ctx2.strokeRect(x + 12, y + 154, 90, 60);
+      ctx2.setLineDash([]);
+      ctx2.fillStyle = "#6b7280";
+      ctx2.font = "bold 12px monospace";
+      ctx2.textAlign = "center";
+      ctx2.textBaseline = "middle";
+      ctx2.fillText("\u65E0\u62A4\u7532", x + 57, y + 184);
+    }
+    ctx2.fillStyle = "#9ca3af";
+    ctx2.font = "bold 13px monospace";
+    ctx2.textAlign = "left";
+    ctx2.textBaseline = "top";
+    ctx2.fillText("\u72B6\u6001", x + 12, y + 218);
+    bar(ctx2, x + 12, y + 232, 145, 10, p.hp / p.maxHp, "#ef4444", `${Math.round(p.hp)}`);
+    bar(ctx2, x + 169, y + 232, 138, 10, p.armorMax > 0 ? p.armor / p.armorMax : 0, "#3b82f6", p.armorMax > 0 ? `${Math.round(p.armor)}` : "\u65E0\u7532");
+  }
+  drawGrid(ctx2, x, y, inv, p, mx, my) {
+    const cell = this.cellSize;
+    this.gridRect = { x, y, cell };
+    ctx2.fillStyle = "#242830";
+    ctx2.fillRect(x - this.padding, y - this.padding, inv.w * cell + this.padding * 2, inv.h * cell + this.padding * 2);
+    ctx2.strokeStyle = "#3b4252";
+    ctx2.lineWidth = 2;
+    ctx2.strokeRect(x - this.padding + 1, y - this.padding + 1, inv.w * cell + this.padding * 2 - 2, inv.h * cell + this.padding * 2 - 2);
+    for (let gy = 0; gy < inv.h; gy++) {
+      for (let gx = 0; gx < inv.w; gx++) {
+        ctx2.fillStyle = "#1a1d24";
+        ctx2.fillRect(x + gx * cell + 1, y + gy * cell + 1, cell - 2, cell - 2);
+        ctx2.strokeStyle = "#2a2f3a";
+        ctx2.lineWidth = 1;
+        ctx2.strokeRect(x + gx * cell + 1.5, y + gy * cell + 1.5, cell - 3, cell - 3);
+      }
+    }
+    this.hoveredEntry = null;
+    for (const e of inv.entries) {
+      const def = ALL_ITEMS[e.itemId];
+      if (!def) continue;
+      const ex = x + e.x * cell + 2;
+      const ey = y + e.y * cell + 2;
+      const ew = def.width * cell - 4;
+      const eh = def.height * cell - 4;
+      const isHover = mx >= ex && mx <= ex + ew && my >= ey && my <= ey + eh;
+      if (isHover) this.hoveredEntry = e;
+      let fillBg = "#2a2f3a";
+      let borderColor = RARITY_COLORS[def.rarity];
+      if (isHover) {
+        fillBg = "#3b4252";
+        borderColor = "#fbbf24";
+      }
+      ctx2.fillStyle = fillBg;
+      ctx2.fillRect(ex, ey, ew, eh);
+      ctx2.strokeStyle = borderColor;
+      ctx2.lineWidth = isHover ? 2.5 : 2;
+      ctx2.strokeRect(ex + 1, ey + 1, ew - 2, eh - 2);
+      ctx2.fillStyle = RARITY_COLORS[def.rarity];
+      ctx2.font = `${Math.min(28, Math.floor(ew / Math.max(def.width, 2)))}px monospace`;
+      ctx2.textAlign = "center";
+      ctx2.textBaseline = "middle";
+      ctx2.fillText(def.icon, ex + ew / 2, ey + eh / 2 - (def.kind === "ammo" && ew > cell ? 0 : 4));
+      if (e.qty > 1 || def.kind === "ammo" || def.kind === "medkit") {
+        ctx2.fillStyle = "#fbbf24";
+        ctx2.font = "bold 12px monospace";
+        ctx2.textAlign = "right";
+        ctx2.textBaseline = "bottom";
+        ctx2.fillText(`${e.qty}`, ex + ew - 4, ey + eh - 2);
+      }
+    }
+  }
+  drawFooter(ctx2, bx, by, bw, bh, world2, wdef) {
+    const y = by + bh - 60;
+    ctx2.fillStyle = "#11151c";
+    ctx2.fillRect(bx + 10, y, bw - 20, 50);
+    ctx2.strokeStyle = "#2a2f3a";
+    ctx2.lineWidth = 1;
+    ctx2.strokeRect(bx + 10.5, y + 0.5, bw - 21, 49);
+    ctx2.fillStyle = "#9ca3af";
+    ctx2.font = "12px monospace";
+    ctx2.textAlign = "left";
+    ctx2.textBaseline = "middle";
+    const totalWeight = world2.playerInventory.getWeight();
+    const hint = [
+      `\u8D1F\u91CD ${totalWeight.toFixed(1)}kg`,
+      `  |  \u9F20\u6807\u70B9\u51FB\u6B66\u5668 \u2192 \u5207\u6362`,
+      `  |  \u9F20\u6807\u70B9\u51FB\u533B\u7597\u5305 \u2192 \u4F7F\u7528`,
+      `  |  [R] \u6362\u5F39  [TAB] \u5173\u95ED`
+    ].join("");
+    ctx2.fillText(hint, bx + 22, y + 18);
+    if (this.hoveredEntry) {
+      const def = ALL_ITEMS[this.hoveredEntry.itemId];
+      if (def) {
+        ctx2.fillStyle = RARITY_COLORS[def.rarity];
+        ctx2.font = "bold 13px monospace";
+        ctx2.fillText(`${def.icon} ${def.name}`, bx + 22, y + 37);
+        ctx2.fillStyle = "#6b7280";
+        ctx2.font = "11px monospace";
+        const kindName = { weapon: "\u6B66\u5668", armor: "\u62A4\u7532", ammo: "\u5F39\u836F", medkit: "\u533B\u7597" }[def.kind];
+        ctx2.fillText(`  ${kindName}`, bx + 22 + ctx2.measureText(`${def.icon} ${def.name}`).width + 4, y + 37);
+        const e = this.hoveredEntry;
+        let action = "";
+        if (def.kind === "weapon") {
+          action = "\u70B9\u51FB\u5207\u6362\u88C5\u5907";
+        } else if (def.kind === "armor") {
+          action = e.itemId === world2.player.currentArmorId ? "(\u5DF2\u88C5\u5907)" : "\u70B9\u51FB\u7A7F\u4E0A";
+        } else if (def.kind === "medkit") {
+          action = world2.player.hp < world2.player.maxHp ? `\u70B9\u51FB\u6CBB\u7597 +${def.healAmount}` : "(\u6EE1\u8840)";
+        }
+        if (action) {
+          ctx2.fillStyle = "#22c55e";
+          ctx2.font = "bold 11px monospace";
+          ctx2.fillText(action, bx + 220, y + 37);
+        }
+      }
+    }
+  }
+  handleClick(world2, mx, my) {
+    const inv = world2.playerInventory;
+    const cell = this.cellSize;
+    const { x: gx, y: gy } = this.gridRect;
+    if (gx === 0 && gy === 0) return false;
+    for (const e of inv.entries) {
+      const def = ALL_ITEMS[e.itemId];
+      if (!def) continue;
+      const ex = gx + e.x * cell + 2;
+      const ey = gy + e.y * cell + 2;
+      const ew = def.width * cell - 4;
+      const eh = def.height * cell - 4;
+      if (mx >= ex && mx <= ex + ew && my >= ey && my <= ey + eh) {
+        if (def.kind === "weapon" && this.actions) {
+          this.actions.onSwitchWeapon(e.itemId);
+          return true;
+        } else if (def.kind === "armor" && this.actions) {
+          this.actions.onSwitchArmor(e.itemId);
+          return true;
+        } else if (def.kind === "medkit" && this.actions) {
+          this.actions.onUseMedkit();
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+};
+
+// src/ts/ui/MobileControls.ts
+var MobileControls = class {
+  constructor(canvas2, input2) {
+    this.joystickTouchId = null;
+    this.joystickBaseX = 0;
+    this.joystickBaseY = 0;
+    this.joystickStickX = 0;
+    this.joystickStickY = 0;
+    this.joystickRadius = 70;
+    this.joystickActive = false;
+    this.buttons = [];
+    this.hideControls = false;
+    this.canvas = canvas2;
+    this.input = input2;
+    this.setupButtons();
+    this.attachEvents();
+  }
+  setupButtons() {
+    const W = this.canvas.width;
+    const H = this.canvas.height;
+    const baseSize = Math.max(50, Math.min(70, Math.min(W, H) * 0.09));
+    this.buttons = [
+      { key: "r", label: "\u6362", cx: 0, cy: 0, r: baseSize * 0.5, color: "#4b5563", activeColor: "#fbbf24", pressed: false, touchId: null },
+      { key: "tab", label: "\u5305", cx: 0, cy: 0, r: baseSize * 0.5, color: "#4b5563", activeColor: "#fbbf24", pressed: false, touchId: null },
+      { key: "f", label: "\u68C0", cx: 0, cy: 0, r: baseSize * 0.5, color: "#4b5563", activeColor: "#22c55e", pressed: false, touchId: null },
+      { key: "medkit", label: "+", cx: 0, cy: 0, r: baseSize * 0.45, color: "#7f1d1d", activeColor: "#ef4444", pressed: false, touchId: null },
+      { key: "fire", label: "\u25CF", cx: 0, cy: 0, r: baseSize * 0.7, color: "#7f1d1d", activeColor: "#ef4444", pressed: false, touchId: null }
+    ];
+    this.repositionButtons(W, H);
+  }
+  repositionButtons(W, H) {
+    const pad = Math.max(16, W * 0.04);
+    const btnR = this.buttons[0].r;
+    const fireBtn = this.buttons.find((b) => b.key === "fire");
+    fireBtn.cx = W - pad - fireBtn.r;
+    fireBtn.cy = H * 0.55;
+    const medkitBtn = this.buttons.find((b) => b.key === "medkit");
+    medkitBtn.cx = W - pad - btnR * 2.6;
+    medkitBtn.cy = H * 0.55 + btnR * 1.6;
+    const rBtn = this.buttons.find((b) => b.key === "r");
+    rBtn.cx = W - pad - btnR * 2.6;
+    rBtn.cy = H * 0.55 - btnR * 1.4;
+    const tabBtn = this.buttons.find((b) => b.key === "tab");
+    tabBtn.cx = W - pad - btnR * 4.6;
+    tabBtn.cy = H * 0.55 - btnR * 0.6;
+    const fBtn = this.buttons.find((b) => b.key === "f");
+    fBtn.cx = W - pad - btnR * 4.6;
+    fBtn.cy = H * 0.55 + btnR * 0.9;
+    this.joystickBaseX = pad + 80;
+    this.joystickBaseY = H - pad - 80;
+  }
+  setVisible(visible) {
+    this.hideControls = !visible;
+    this.resetAll();
+  }
+  resetAll() {
+    this.joystickTouchId = null;
+    this.joystickActive = false;
+    this.joystickStickX = this.joystickBaseX;
+    this.joystickStickY = this.joystickBaseY;
+    this.input.virtualMoveX = 0;
+    this.input.virtualMoveY = 0;
+    for (const b of this.buttons) {
+      if (b.pressed) {
+        b.pressed = false;
+        this.input.releaseVirtualKey(b.key === "fire" ? "fire" : b.key);
+      }
+      b.touchId = null;
+    }
+  }
+  attachEvents() {
+    const c = this.canvas;
+    c.addEventListener("touchstart", (e) => this.onTouchStart(e), { passive: false });
+    c.addEventListener("touchmove", (e) => this.onTouchMove(e), { passive: false });
+    c.addEventListener("touchend", (e) => this.onTouchEnd(e), { passive: false });
+    c.addEventListener("touchcancel", (e) => this.onTouchEnd(e), { passive: false });
+  }
+  getCanvasXY(e) {
+    const r = this.canvas.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+  onTouchStart(e) {
+    e.preventDefault();
+    if (this.hideControls) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      const { x, y } = this.getCanvasXY(t);
+      let handled = false;
+      for (const b of this.buttons) {
+        if (b.touchId !== null) continue;
+        const dist = Math.hypot(x - b.cx, y - b.cy);
+        if (dist <= b.r * 1.5) {
+          b.pressed = true;
+          b.touchId = t.identifier;
+          if (b.key === "fire") {
+            this.input.mouseDown = true;
+            this.input.mouseJustPressed = true;
+          } else {
+            this.input.pressVirtualKey(b.key);
+          }
+          handled = true;
+          break;
+        }
+      }
+      if (!handled && this.joystickTouchId === null) {
+        const distToBase = Math.hypot(x - this.joystickBaseX, y - this.joystickBaseY);
+        if (distToBase < this.joystickRadius * 3 || x < this.canvas.width * 0.4) {
+          this.joystickTouchId = t.identifier;
+          this.joystickActive = true;
+          this.joystickBaseX = x;
+          this.joystickBaseY = y;
+          this.joystickStickX = x;
+          this.joystickStickY = y;
+          this.updateJoystick(x, y);
+        }
+      }
+    }
+  }
+  onTouchMove(e) {
+    e.preventDefault();
+    if (this.hideControls) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      const { x, y } = this.getCanvasXY(t);
+      if (t.identifier === this.joystickTouchId) {
+        this.updateJoystick(x, y);
+      }
+    }
+  }
+  onTouchEnd(e) {
+    e.preventDefault();
+    if (this.hideControls) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (t.identifier === this.joystickTouchId) {
+        this.joystickTouchId = null;
+        this.joystickActive = false;
+        this.joystickStickX = this.joystickBaseX;
+        this.joystickStickY = this.joystickBaseY;
+        this.input.virtualMoveX = 0;
+        this.input.virtualMoveY = 0;
+      }
+      for (const b of this.buttons) {
+        if (b.touchId === t.identifier) {
+          b.touchId = null;
+          b.pressed = false;
+          if (b.key === "fire") {
+            this.input.mouseDown = false;
+            this.input.mouseJustReleased = true;
+          } else {
+            this.input.releaseVirtualKey(b.key);
+          }
+        }
+      }
+    }
+  }
+  updateJoystick(x, y) {
+    let dx = x - this.joystickBaseX;
+    let dy = y - this.joystickBaseY;
+    const dist = Math.hypot(dx, dy);
+    if (dist > this.joystickRadius) {
+      dx = dx / dist * this.joystickRadius;
+      dy = dy / dist * this.joystickRadius;
+    }
+    this.joystickStickX = this.joystickBaseX + dx;
+    this.joystickStickY = this.joystickBaseY + dy;
+    const deadzone = 0.15;
+    const nx = dx / this.joystickRadius;
+    const ny = dy / this.joystickRadius;
+    const len = Math.hypot(nx, ny);
+    if (len < deadzone) {
+      this.input.virtualMoveX = 0;
+      this.input.virtualMoveY = 0;
+    } else {
+      const scale = (len - deadzone) / (1 - deadzone);
+      this.input.virtualMoveX = nx / len * scale;
+      this.input.virtualMoveY = ny / len * scale;
+    }
+  }
+  draw(ctx2) {
+    if (this.hideControls) return;
+    ctx2.save();
+    if (this.joystickActive || this.joystickTouchId === null) {
+      ctx2.globalAlpha = this.joystickActive ? 0.85 : 0.35;
+      ctx2.fillStyle = "#2a2f3a";
+      ctx2.beginPath();
+      ctx2.arc(this.joystickBaseX, this.joystickBaseY, this.joystickRadius, 0, Math.PI * 2);
+      ctx2.fill();
+      ctx2.strokeStyle = "#6b7280";
+      ctx2.lineWidth = 2;
+      ctx2.stroke();
+    }
+    if (this.joystickActive) {
+      ctx2.globalAlpha = 0.9;
+      ctx2.fillStyle = "#fbbf24";
+      ctx2.beginPath();
+      ctx2.arc(this.joystickStickX, this.joystickStickY, this.joystickRadius * 0.45, 0, Math.PI * 2);
+      ctx2.fill();
+      ctx2.strokeStyle = "#fde047";
+      ctx2.lineWidth = 3;
+      ctx2.stroke();
+    }
+    ctx2.globalAlpha = 0.75;
+    for (const b of this.buttons) {
+      ctx2.fillStyle = b.pressed ? b.activeColor : b.color;
+      ctx2.beginPath();
+      ctx2.arc(b.cx, b.cy, b.r, 0, Math.PI * 2);
+      ctx2.fill();
+      ctx2.strokeStyle = b.pressed ? "#ffffff" : "#6b7280";
+      ctx2.lineWidth = 2;
+      ctx2.stroke();
+      ctx2.fillStyle = "#ffffff";
+      ctx2.font = `bold ${Math.floor(b.r * 0.8)}px monospace`;
+      ctx2.textAlign = "center";
+      ctx2.textBaseline = "middle";
+      ctx2.fillText(b.label, b.cx, b.cy);
+    }
+    ctx2.restore();
+  }
+};
 
 // src/ts/main.ts
 var canvas = document.getElementById("game");
 var ctx = canvas.getContext("2d");
 canvas.width = window.innerWidth;
 canvas.height = window.innerHeight;
-window.addEventListener("resize", () => {
+function resize() {
   canvas.width = window.innerWidth;
   canvas.height = window.innerHeight;
-});
+  if (mobileControls) mobileControls.repositionButtons(canvas.width, canvas.height);
+}
+window.addEventListener("resize", resize);
+window.addEventListener("orientationchange", () => setTimeout(resize, 100));
 var audio = new Audio();
 audio.resume();
 var input = new Input(canvas);
+var mobileControls = input.isTouchDevice ? new MobileControls(canvas, input) : null;
 var phase = "prepare";
 var world = null;
 var renderer = new Renderer(ctx, canvas);
 var hud = new HUD();
 var prepareUI = new PrepareUI(audio);
 var resultUI = new ResultUI();
+var inventoryPanel = new InventoryPanel();
+var bagOpen = false;
 var currentLoadout = {
   weaponId: "pistol",
-  armorIds: [],
-  ammo: { "9mm": 36 },
-  medkitIds: ["medkit_basic"]
+  armorIds: ["body_kevlar"],
+  ammo: { "9mm": 60, "5.56": 0, "12g": 0, "7.62": 0 },
+  medkitIds: ["medkit_basic", "medkit_basic"]
 };
 var remainingTime = 360;
 var extractProgress = 0;
@@ -2263,12 +2999,15 @@ function startSession() {
   world.startNewSession(currentLoadout);
   ctx.canvas.width = window.innerWidth;
   ctx.canvas.height = window.innerHeight;
+  if (mobileControls) mobileControls.repositionButtons(canvas.width, canvas.height);
   world.__ctx = ctx;
   remainingTime = 360;
   extractProgress = 0;
   isExtracting = false;
+  bagOpen = false;
   prepareUI.consumeForSession(currentLoadout);
   phase = "infiltrate";
+  if (mobileControls) mobileControls.setVisible(true);
   audio.extractionStart();
 }
 function finishSession(success) {
@@ -2303,9 +3042,24 @@ function finishSession(success) {
     lost
   };
   phase = "result";
+  if (mobileControls) mobileControls.setVisible(false);
 }
 function update(dt) {
+  input.update(dt);
+  if (mobileControls) {
+    const vx = input.virtualMoveX;
+    const vy = input.virtualMoveY;
+    if (vy < -0.3) input.pressVirtualKey("w");
+    else input.releaseVirtualKey("w");
+    if (vy > 0.3) input.pressVirtualKey("s");
+    else input.releaseVirtualKey("s");
+    if (vx < -0.3) input.pressVirtualKey("a");
+    else input.releaseVirtualKey("a");
+    if (vx > 0.3) input.pressVirtualKey("d");
+    else input.releaseVirtualKey("d");
+  }
   if (phase === "prepare") {
+    if (mobileControls) mobileControls.setVisible(false);
     for (let i = 1; i <= 9; i++) {
       if (input.wasPressed(String(i))) {
         prepareUI.selectLoadout(currentLoadout, String(i));
@@ -2315,6 +3069,20 @@ function update(dt) {
       startSession();
     }
   } else if (phase === "infiltrate" && world) {
+    if (input.wasPressed("tab") || input.wasPressed("escape")) {
+      bagOpen = !bagOpen;
+      if (mobileControls) mobileControls.setVisible(!bagOpen);
+    }
+    if (bagOpen) {
+      if (input.mouseJustPressed) {
+        inventoryPanel.handleClick(world, input.mouseX, input.mouseY);
+      }
+      input.endFrame();
+      return;
+    }
+    if (input.wasPressed("medkit")) {
+      world.useMedkit();
+    }
     remainingTime -= dt;
     if (remainingTime <= 0) {
       remainingTime = 0;
@@ -2367,7 +3135,10 @@ function render(alpha) {
     prepareUI.draw(ctx, canvas.width, canvas.height, currentLoadout);
   } else if (phase === "infiltrate" && world) {
     renderer.draw(world);
-    renderer.drawMinimap(world, canvas.width - 170, canvas.height - 200, 150);
+    const W = canvas.width;
+    const H = canvas.height;
+    const miniSize = Math.min(150, Math.max(100, Math.min(W, H) * 0.2));
+    renderer.drawMinimap(world, W - miniSize - 16, Math.max(20, H * 0.12), miniSize);
     let hint = null;
     if (interactingContainer) {
       const pct = Math.min(1, interactHoldTime / 0.5);
@@ -2376,13 +3147,29 @@ function render(alpha) {
       hint = "\u64A4\u79BB\u533A \xB7 \u4FDD\u6301\u4E0D\u52A8\u6301\u7EED\u8BFB\u6761";
     }
     hud.drawInfiltrate(world, remainingTime, isExtracting, extractProgress, hint);
+    if (bagOpen) {
+      inventoryPanel.draw(ctx, canvas.width, canvas.height, world, input.mouseX, input.mouseY, {
+        onSwitchWeapon: (wid) => world.switchWeapon(wid),
+        onSwitchArmor: (aid) => world.switchArmor(aid),
+        onUseMedkit: () => world.useMedkit()
+      });
+    }
+    if (mobileControls && !bagOpen) {
+      mobileControls.draw(ctx);
+    }
   } else if (phase === "result" && lastResult) {
     resultUI.draw(ctx, canvas.width, canvas.height, lastResult.success, lastResult.lootValue, lastResult.kills, lastResult.survivedTime, lastResult.kept, lastResult.lost);
   }
-  ctx.fillStyle = "#444";
+  ctx.fillStyle = bagOpen ? "#fbbf24" : "#444";
   ctx.font = "11px monospace";
   ctx.textAlign = "left";
   ctx.fillText(`${loop.fps} FPS  |  \u6B65\u957F 60Hz`, 10, 16);
+  if (bagOpen) {
+    ctx.fillStyle = "#fbbf24";
+    ctx.font = "bold 14px monospace";
+    ctx.textAlign = "right";
+    ctx.fillText("\u23F8 \u6E38\u620F\u6682\u505C\u4E2D", canvas.width - 12, 16);
+  }
 }
 var loop = new GameLoop(update, render);
 loop.start();

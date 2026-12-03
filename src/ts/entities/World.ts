@@ -1,4 +1,4 @@
-import { WEAPONS, ALL_ITEMS, RARITY_WEIGHTS, Rarity, ENEMIES, EnemyDef } from '../data/index';
+import { WEAPONS, ARMORS, ALL_ITEMS, RARITY_WEIGHTS, Rarity, ENEMIES, EnemyDef, AMMOS, MEDKITS } from '../data/index';
 import { GameMap, TILE, WORLD_W, WORLD_H, MAP_W, MAP_H } from '../map/Map';
 import { Bullet, Particle, LootContainer } from './Bullet';
 import { PlayerData, Inventory, LoadoutData } from './PlayerData';
@@ -93,6 +93,7 @@ export class World {
 
     this.playerInventory = new Inventory();
     for (const mid of loadout.medkitIds) this.playerInventory.add(mid, 1);
+    this.player.equipArmor(loadout.armorIds[0] ?? '');
 
     const enemyCount = 8 + Math.floor(Math.random() * 6);
     const enemyPools = ['rusher', 'rifleman', 'sniper'] as const;
@@ -248,6 +249,82 @@ export class World {
     p.isReloading = true;
     p.reloadTimer = wdef.reloadTime;
     this.audio.reload();
+  }
+
+  switchWeapon(newWeaponId: string): boolean {
+    const p = this.player;
+    if (p.weaponId === newWeaponId) return false;
+    if (!WEAPONS[newWeaponId]) return false;
+    if (!this.playerInventory.hasWeapon(newWeaponId)) return false;
+
+    const newWdef = WEAPONS[newWeaponId];
+    const oldWdef = WEAPONS[p.weaponId];
+
+    this.playerInventory.removeItem(newWeaponId, 1);
+    if (!this.playerInventory.add(p.weaponId, 1)) {
+      this.playerInventory.add(newWeaponId, 1);
+      return false;
+    }
+
+    const newReserveFromBag = this.playerInventory.countAmmoByType(newWdef.ammoType);
+
+    p.weaponId = newWeaponId;
+    p.ammoType = newWdef.ammoType;
+    p.isReloading = false;
+    p.reloadTimer = 0;
+    p.fireCooldown = 0.25;
+
+    p.currentAmmo = newWdef.magSize;
+
+    const carryOver = Math.min(p.reserveAmmo, newReserveFromBag);
+    p.reserveAmmo = newReserveFromBag - carryOver;
+    if (carryOver > 0) {
+      const ammoId = Object.keys(AMMOS).find(k => (AMMOS as any)[k].ammoType === newWdef.ammoType);
+      if (ammoId) this.playerInventory.removeItem(ammoId, carryOver);
+    }
+
+    return true;
+  }
+
+  switchArmor(newArmorId: string): boolean {
+    const p = this.player;
+    if (!newArmorId) {
+      if (p.currentArmorId) {
+        const oldId = p.currentArmorId;
+        p.unequipArmor();
+        this.playerInventory.add(oldId, 1);
+        return true;
+      }
+      return false;
+    }
+    if (p.currentArmorId === newArmorId) return false;
+    if (!ARMORS[newArmorId]) return false;
+
+    const oldId = p.currentArmorId;
+
+    p.unequipArmor();
+    if (!this.playerInventory.removeItem(newArmorId, 1)) {
+      return false;
+    }
+    if (oldId) this.playerInventory.add(oldId, 1);
+
+    p.equipArmor(newArmorId);
+    return true;
+  }
+
+  useMedkit(): boolean {
+    const p = this.player;
+    if (p.hp >= p.maxHp) return false;
+    const medkitEntry = this.playerInventory.entries.find(e => MEDKITS[e.itemId]);
+    if (!medkitEntry) return false;
+    const def = MEDKITS[medkitEntry.itemId];
+    medkitEntry.qty -= 1;
+    if (medkitEntry.qty <= 0) {
+      const idx = this.playerInventory.entries.indexOf(medkitEntry);
+      this.playerInventory.entries.splice(idx, 1);
+    }
+    p.hp = Math.min(p.maxHp, p.hp + def.healAmount);
+    return true;
   }
 
   private fire() {
