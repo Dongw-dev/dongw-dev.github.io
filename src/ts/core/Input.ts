@@ -15,10 +15,6 @@ export class Input {
   private justPressedSet = new Set<string>();
   private justReleasedSet = new Set<string>();
 
-  private touchStartTime = 0;
-  private longPressTriggered = false;
-  private aimingTouchId: number | null = null;
-
   constructor(canvas: HTMLCanvasElement) {
     this.isTouchDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 
@@ -35,84 +31,26 @@ export class Input {
       this.keys.delete(k);
       this.justReleasedSet.add(k);
     });
-    canvas.addEventListener('mousemove', (e) => {
-      const r = canvas.getBoundingClientRect();
-      this.mouseX = e.clientX - r.left;
-      this.mouseY = e.clientY - r.top;
-    });
-    canvas.addEventListener('mousedown', (e) => {
-      if (e.button === 0) {
-        this.mouseDown = true;
-        this.mouseJustPressed = true;
-      }
-    });
-    window.addEventListener('mouseup', (e) => {
-      if (e.button === 0) {
-        this.mouseDown = false;
-        this.mouseJustReleased = true;
-      }
-    });
-    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
-    canvas.addEventListener('touchstart', (e) => this.handleTouchStart(e, canvas), { passive: false });
-    canvas.addEventListener('touchmove', (e) => this.handleTouchMove(e, canvas), { passive: false });
-    canvas.addEventListener('touchend', (e) => this.handleTouchEnd(e), { passive: false });
-    canvas.addEventListener('touchcancel', (e) => this.handleTouchEnd(e), { passive: false });
-  }
-
-  private handleTouchStart(e: TouchEvent, canvas: HTMLCanvasElement) {
-    e.preventDefault();
-    if (this.aimingTouchId === null && e.touches.length > 0) {
-      const t = e.touches[0];
-      this.aimingTouchId = t.identifier;
-      const r = canvas.getBoundingClientRect();
-      this.mouseX = t.clientX - r.left;
-      this.mouseY = t.clientY - r.top;
-      this.touchStartTime = performance.now();
-      this.longPressTriggered = false;
-    }
-  }
-
-  private handleTouchMove(e: TouchEvent, canvas: HTMLCanvasElement) {
-    e.preventDefault();
-    if (this.aimingTouchId !== null) {
-      for (let i = 0; i < e.touches.length; i++) {
-        const t = e.touches[i];
-        if (t.identifier === this.aimingTouchId) {
-          const r = canvas.getBoundingClientRect();
-          this.mouseX = t.clientX - r.left;
-          this.mouseY = t.clientY - r.top;
-          break;
+    if (!this.isTouchDevice) {
+      canvas.addEventListener('mousemove', (e) => {
+        const r = canvas.getBoundingClientRect();
+        this.mouseX = e.clientX - r.left;
+        this.mouseY = e.clientY - r.top;
+      });
+      canvas.addEventListener('mousedown', (e) => {
+        if (e.button === 0) {
+          this.mouseDown = true;
+          this.mouseJustPressed = true;
         }
-      }
-    }
-  }
-
-  private handleTouchEnd(e: TouchEvent) {
-    e.preventDefault();
-    if (this.aimingTouchId !== null) {
-      const stillAiming = Array.from(e.touches).some(t => t.identifier === this.aimingTouchId);
-      if (!stillAiming) {
-        if (this.longPressTriggered) {
+      });
+      window.addEventListener('mouseup', (e) => {
+        if (e.button === 0) {
           this.mouseDown = false;
           this.mouseJustReleased = true;
-        } else {
-          this.mouseJustPressed = true;
-          this.mouseDown = false;
         }
-        this.aimingTouchId = null;
-        this.longPressTriggered = false;
-      }
-    }
-  }
-
-  update(dt: number) {
-    if (this.aimingTouchId !== null && !this.longPressTriggered) {
-      if (performance.now() - this.touchStartTime > 350) {
-        this.longPressTriggered = true;
-        this.mouseDown = true;
-        this.mouseJustPressed = true;
-      }
+      });
+      canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     }
   }
 

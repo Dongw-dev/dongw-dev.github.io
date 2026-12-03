@@ -29,6 +29,7 @@ const audio = new Audio();
 audio.resume();
 const input = new Input(canvas);
 const mobileControls = input.isTouchDevice ? new MobileControls(canvas, input) : null;
+if (mobileControls) mobileControls.setVisible(false);
 
 let phase: Phase = 'menu';
 let world: World | null = null;
@@ -59,6 +60,7 @@ function enterPrepare(newRun: boolean) {
   phase = 'prepare';
   bagOpen = false;
   world = null;
+  if (mobileControls) mobileControls.setVisible(false);
 
   const warehouse = loadWarehouse();
   const wId = warehouse.items.find(i => {
@@ -140,7 +142,7 @@ function finishSession(success: boolean) {
 }
 
 function update(dt: number) {
-  input.update(dt);
+  if (mobileControls) mobileControls.update(dt);
 
   if (mobileControls) {
     const vx = input.virtualMoveX;
@@ -152,7 +154,6 @@ function update(dt: number) {
   }
 
   if (phase === 'menu') {
-    if (mobileControls) mobileControls.setVisible(false);
     if (input.mouseJustPressed) {
       const action = mainMenu.handleClick(input.mouseX, input.mouseY);
       if (action === 'start' || action === 'continue') {
@@ -160,7 +161,6 @@ function update(dt: number) {
       }
     }
   } else if (phase === 'prepare') {
-    if (mobileControls) mobileControls.setVisible(false);
     for (let i = 1; i <= 9; i++) {
       if (input.wasPressed(String(i))) {
         prepareUI.selectLoadout(currentLoadout, String(i));
@@ -172,7 +172,7 @@ function update(dt: number) {
     if (input.mouseJustPressed) {
       const action = prepareUI.handleClick(currentLoadout, input.mouseX, input.mouseY);
       if (action === 'enter') startSession();
-      else if (action === 'menu') { phase = 'menu'; world = null; }
+      else if (action === 'menu') { phase = 'menu'; world = null; if (mobileControls) mobileControls.setVisible(false); }
     }
   } else if (phase === 'infiltrate' && world) {
     if (input.wasPressed('tab') || input.wasPressed('escape')) {
@@ -239,10 +239,11 @@ function update(dt: number) {
     if (input.wasPressed('enter')) {
       phase = 'menu';
       world = null;
+      if (mobileControls) mobileControls.setVisible(false);
     }
     if (input.mouseJustPressed) {
       const action = resultUI.handleClick(input.mouseX, input.mouseY);
-      if (action === 'menu') { phase = 'menu'; world = null; }
+      if (action === 'menu') { phase = 'menu'; world = null; if (mobileControls) mobileControls.setVisible(false); }
     }
   }
 

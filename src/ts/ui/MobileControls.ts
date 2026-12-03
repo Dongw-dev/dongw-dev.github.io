@@ -1,5 +1,15 @@
 import { Input } from '../core/Input';
 
+type TouchRole = 'joystick' | 'button' | 'aim';
+
+interface TouchAssignment {
+  id: number;
+  role: TouchRole;
+  buttonKey?: string;
+  startTime?: number;
+  longPressTriggered?: boolean;
+}
+
 interface VirtualButton {
   key: string;
   label: string;
@@ -9,22 +19,27 @@ interface VirtualButton {
   color: string;
   activeColor: string;
   pressed: boolean;
-  touchId: number | null;
 }
 
 export class MobileControls {
-  private joystickTouchId: number | null = null;
+  private assignments = new Map<number, TouchAssignment>();
+
+  private joystickRadius = 70;
   private joystickBaseX = 0;
   private joystickBaseY = 0;
   private joystickStickX = 0;
   private joystickStickY = 0;
-  private joystickRadius = 70;
   private joystickActive = false;
 
   private buttons: VirtualButton[] = [];
   private canvas: HTMLCanvasElement;
   private input: Input;
   private hideControls = false;
+
+  private aimTouchId: number | null = null;
+  private aimStartTime = 0;
+  private aimLongPressTriggered = false;
+  private aimDown = false;
 
   constructor(canvas: HTMLCanvasElement, input: Input) {
     this.canvas = canvas;
@@ -39,11 +54,11 @@ export class MobileControls {
     const baseSize = Math.max(50, Math.min(70, Math.min(W, H) * 0.09));
 
     this.buttons = [
-      { key: 'r', label: '换', cx: 0, cy: 0, r: baseSize * 0.5, color: '#4b5563', activeColor: '#fbbf24', pressed: false, touchId: null },
-      { key: 'tab', label: '包', cx: 0, cy: 0, r: baseSize * 0.5, color: '#4b5563', activeColor: '#fbbf24', pressed: false, touchId: null },
-      { key: 'f', label: '检', cx: 0, cy: 0, r: baseSize * 0.5, color: '#4b5563', activeColor: '#22c55e', pressed: false, touchId: null },
-      { key: 'medkit', label: '+', cx: 0, cy: 0, r: baseSize * 0.45, color: '#7f1d1d', activeColor: '#ef4444', pressed: false, touchId: null },
-      { key: 'fire', label: '●', cx: 0, cy: 0, r: baseSize * 0.7, color: '#7f1d1d', activeColor: '#ef4444', pressed: false, touchId: null },
+      { key: 'r', label: '换', cx: 0, cy: 0, r: baseSize * 0.5, color: '#4b5563', activeColor: '#fbbf24', pressed: false },
+      { key: 'tab', label: '包', cx: 0, cy: 0, r: baseSize * 0.5, color: '#4b5563', activeColor: '#fbbf24', pressed: false },
+      { key: 'f', label: '检', cx: 0, cy: 0, r: baseSize * 0.5, color: '#4b5563', activeColor: '#22c55e', pressed: false },
+      { key: 'medkit', label: '+', cx: 0, cy: 0, r: baseSize * 0.45, color: '#7f1d1d', activeColor: '#ef4444', pressed: false },
+      { key: 'fire', label: '●', cx: 0, cy: 0, r: baseSize * 0.7, color: '#7f1d1d', activeColor: '#ef4444', pressed: false },
     ];
     this.repositionButtons(W, H);
   }
@@ -82,19 +97,25 @@ export class MobileControls {
   }
 
   private resetAll() {
-    this.joystickTouchId = null;
+    for (const [, a] of this.assignments) {
+      if (a.role === 'button' && a.buttonKey) {
+        const b = this.buttons.find(bb => bb.key === a.buttonKey);
+        if (b) b.pressed = false;
+        this.input.releaseVirtualKey(a.buttonKey);
+      }
+    }
+    this.assignments.clear();
+
     this.joystickActive = false;
     this.joystickStickX = this.joystickBaseX;
     this.joystickStickY = this.joystickBaseY;
     this.input.virtualMoveX = 0;
     this.input.virtualMoveY = 0;
-    for (const b of this.buttons) {
-      if (b.pressed) {
-        b.pressed = false;
-        this.input.releaseVirtualKey(b.key === 'fire' ? 'fire' : b.key);
-      }
-      b.touchId = null;
-    }
+
+    this.aimTouchId = null;
+    this.aimLongPressTriggered = false;
+    this.aimDown = false;
+    this.input.mouseDown = false;
   }
 
   private attachEvents() {
@@ -105,95 +126,139 @@ export class MobileControls {
     c.addEventListener('touchcancel', (e) => this.onTouchEnd(e), { passive: false });
   }
 
-  private getCanvasXY(e: Touch): { x: number; y: number } {
+  private getCanvasXY(t: Touch): { x: number; y: number } {
     const r = this.canvas.getBoundingClientRect();
-    return { x: e.clientX - r.left, y: e.clientY - r.top };
+    return { x: t.clientX - r.left, y: t.clientY - r.top };
   }
 
   private onTouchStart(e: TouchEvent) {
     e.preventDefault();
-    if (this.hideControls) return;
 
     for (let i = 0; i < e.changedTouches.length; i++) {
       const t = e.changedTouches[i];
+      if (this.assignments.has(t.identifier)) continue;
+
       const { x, y } = this.getCanvasXY(t);
+      const W = this.canvas.width;
 
-      let handled = false;
-
-      for (const b of this.buttons) {
-        if (b.touchId !== null) continue;
-        const dist = Math.hypot(x - b.cx, y - b.cy);
-        if (dist <= b.r * 1.5) {
-          b.pressed = true;
-          b.touchId = t.identifier;
-          if (b.key === 'fire') {
-            this.input.mouseDown = true;
-            this.input.mouseJustPressed = true;
-          } else {
-            this.input.pressVirtualKey(b.key);
-          }
-          handled = true;
-          break;
+      const hitButton = this.findButtonAt(x, y);
+      if (hitButton && !this.hideControls) {
+        hitButton.pressed = true;
+        this.input.pressVirtualKey(hitButton.key);
+        if (hitButton.key === 'fire') {
+          this.input.mouseDown = true;
+          this.input.mouseJustPressed = true;
         }
+        this.assignments.set(t.identifier, { id: t.identifier, role: 'button', buttonKey: hitButton.key });
+        continue;
       }
 
-      if (!handled && this.joystickTouchId === null) {
-        const distToBase = Math.hypot(x - this.joystickBaseX, y - this.joystickBaseY);
-        if (distToBase < this.joystickRadius * 3 || x < this.canvas.width * 0.4) {
-          this.joystickTouchId = t.identifier;
-          this.joystickActive = true;
-          this.joystickBaseX = x;
-          this.joystickBaseY = y;
-          this.joystickStickX = x;
-          this.joystickStickY = y;
+      if (this.joystickActive) {
+        if (!this.hideControls) {
           this.updateJoystick(x, y);
+          this.assignments.set(t.identifier, { id: t.identifier, role: 'joystick' });
+          continue;
         }
       }
+
+      if (x < W * 0.4 && !this.hideControls) {
+        this.joystickActive = true;
+        this.joystickBaseX = x;
+        this.joystickBaseY = y;
+        this.joystickStickX = x;
+        this.joystickStickY = y;
+        this.updateJoystick(x, y);
+        this.assignments.set(t.identifier, { id: t.identifier, role: 'joystick' });
+        continue;
+      }
+
+      this.aimTouchId = t.identifier;
+      this.aimStartTime = performance.now();
+      this.aimLongPressTriggered = false;
+      this.aimDown = false;
+      this.input.mouseX = x;
+      this.input.mouseY = y;
+      this.assignments.set(t.identifier, { id: t.identifier, role: 'aim', startTime: performance.now(), longPressTriggered: false });
     }
   }
 
   private onTouchMove(e: TouchEvent) {
     e.preventDefault();
-    if (this.hideControls) return;
 
     for (let i = 0; i < e.changedTouches.length; i++) {
       const t = e.changedTouches[i];
+      const a = this.assignments.get(t.identifier);
+      if (!a) continue;
       const { x, y } = this.getCanvasXY(t);
 
-      if (t.identifier === this.joystickTouchId) {
+      if (a.role === 'joystick') {
         this.updateJoystick(x, y);
+      } else if (a.role === 'aim') {
+        this.input.mouseX = x;
+        this.input.mouseY = y;
       }
     }
   }
 
   private onTouchEnd(e: TouchEvent) {
     e.preventDefault();
-    if (this.hideControls) return;
 
     for (let i = 0; i < e.changedTouches.length; i++) {
       const t = e.changedTouches[i];
+      const a = this.assignments.get(t.identifier);
+      if (!a) continue;
+      this.assignments.delete(t.identifier);
 
-      if (t.identifier === this.joystickTouchId) {
-        this.joystickTouchId = null;
+      if (a.role === 'button' && a.buttonKey) {
+        const b = this.buttons.find(bb => bb.key === a.buttonKey);
+        if (b) b.pressed = false;
+        if (a.buttonKey === 'fire') {
+          this.input.mouseDown = false;
+          this.input.mouseJustReleased = true;
+        } else {
+          this.input.releaseVirtualKey(a.buttonKey);
+        }
+      } else if (a.role === 'joystick') {
         this.joystickActive = false;
         this.joystickStickX = this.joystickBaseX;
         this.joystickStickY = this.joystickBaseY;
         this.input.virtualMoveX = 0;
         this.input.virtualMoveY = 0;
-      }
-
-      for (const b of this.buttons) {
-        if (b.touchId === t.identifier) {
-          b.touchId = null;
-          b.pressed = false;
-          if (b.key === 'fire') {
-            this.input.mouseDown = false;
-            this.input.mouseJustReleased = true;
-          } else {
-            this.input.releaseVirtualKey(b.key);
-          }
+      } else if (a.role === 'aim') {
+        if (a.longPressTriggered) {
+          this.input.mouseDown = false;
+          this.input.mouseJustReleased = true;
+        } else {
+          this.input.mouseJustPressed = true;
+          this.input.mouseDown = false;
+        }
+        if (this.aimTouchId === t.identifier) {
+          this.aimTouchId = null;
+          this.aimLongPressTriggered = false;
+          this.aimDown = false;
         }
       }
+    }
+  }
+
+  private findButtonAt(x: number, y: number): VirtualButton | null {
+    for (const b of this.buttons) {
+      const dist = Math.hypot(x - b.cx, y - b.cy);
+      if (dist <= b.r * 1.5) return b;
+    }
+    return null;
+  }
+
+  update(dt: number) {
+    if (this.aimTouchId === null) return;
+    if (this.aimLongPressTriggered) return;
+    if (performance.now() - this.aimStartTime > 350) {
+      this.aimLongPressTriggered = true;
+      this.aimDown = true;
+      this.input.mouseDown = true;
+      this.input.mouseJustPressed = true;
+      const a = this.assignments.get(this.aimTouchId);
+      if (a) a.longPressTriggered = true;
     }
   }
 
@@ -226,8 +291,8 @@ export class MobileControls {
 
     ctx.save();
 
-    if (this.joystickActive || this.joystickTouchId === null) {
-      ctx.globalAlpha = this.joystickActive ? 0.85 : 0.35;
+    if (this.joystickActive || this.assignments.size === 0) {
+      ctx.globalAlpha = this.joystickActive ? 0.85 : 0.3;
       ctx.fillStyle = '#2a2f3a';
       ctx.beginPath();
       ctx.arc(this.joystickBaseX, this.joystickBaseY, this.joystickRadius, 0, Math.PI * 2);
