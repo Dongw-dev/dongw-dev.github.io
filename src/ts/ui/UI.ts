@@ -350,50 +350,88 @@ export class ResultUI {
   private backBtn = { x: 0, y: 0, w: 0, h: 0 };
 
   draw(ctx: CanvasRenderingContext2D, W: number, H: number, success: boolean, lootValue: number, kills: number, survivedTime: number, keptItems: { itemId: string; qty: number }[], lostItems: { itemId: string; qty: number }[], mx = 0, my = 0) {
-    ctx.fillStyle = 'rgba(0,0,0,0.9)';
+    const smallScreen = W < 960 || H < 600;
+
+    ctx.fillStyle = 'rgba(0,0,0,0.92)';
     ctx.fillRect(0, 0, W, H);
 
+    const titleY = smallScreen ? 70 : 120;
+    const titleSize = smallScreen ? 32 : 48;
     ctx.fillStyle = success ? '#22c55e' : '#ef4444';
-    ctx.font = 'bold 48px monospace';
+    ctx.font = `bold ${titleSize}px monospace`;
     ctx.textAlign = 'center';
-    ctx.fillText(success ? '撤离成功' : '行动失败', W / 2, 120);
+    ctx.fillText(success ? '撤离成功' : '行动失败', W / 2, titleY);
 
+    const statY = titleY + (smallScreen ? 30 : 50);
     ctx.fillStyle = '#e5e7eb';
-    ctx.font = '18px monospace';
-    ctx.fillText(`存活时长: ${Math.floor(survivedTime)}s   击杀: ${kills}   战利品价值: ¥${lootValue}`, W / 2, 170);
+    ctx.font = smallScreen ? '13px monospace' : '18px monospace';
+    ctx.fillText(`存活 ${Math.floor(survivedTime)}s  击杀 ${kills}  战利品 ¥${lootValue}`, W / 2, statY);
 
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#22c55e';
-    ctx.font = 'bold 18px monospace';
-    ctx.fillText('保留/带回的物品:', 60, 230);
-    ctx.font = '14px monospace';
-    let y = 260;
-    for (const e of keptItems) {
-      const def = ALL_ITEMS[e.itemId];
-      if (!def) continue;
-      ctx.fillStyle = '#9ca3af';
-      ctx.fillText(`  ${def.icon} ${def.name} × ${e.qty}  (¥${def.value * e.qty})`, 70, y);
-      y += 22;
-    }
+    const listStartY = statY + (smallScreen ? 28 : 60);
+    const rowH = smallScreen ? 18 : 22;
 
-    if (lostItems.length > 0) {
-      ctx.fillStyle = '#ef4444';
-      ctx.font = 'bold 18px monospace';
-      ctx.fillText('丢失的物品:', W / 2 + 60, 230);
-      ctx.font = '14px monospace';
-      y = 260;
-      for (const e of lostItems) {
+    if (smallScreen) {
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#22c55e';
+      ctx.font = 'bold 14px monospace';
+      ctx.fillText('保留的:', 16, listStartY);
+      ctx.font = '12px monospace';
+      let y = listStartY + 16;
+      for (const e of keptItems) {
         const def = ALL_ITEMS[e.itemId];
         if (!def) continue;
         ctx.fillStyle = '#9ca3af';
-        ctx.fillText(`  ${def.icon} ${def.name} × ${e.qty}`, W / 2 + 70, y);
+        ctx.fillText(`  ${def.icon} ${def.name} × ${e.qty}  ¥${def.value * e.qty}`, 20, y);
+        y += rowH;
+      }
+      if (lostItems.length > 0) {
+        ctx.fillStyle = '#ef4444';
+        ctx.font = 'bold 14px monospace';
+        ctx.fillText('丢失的:', 16, y + 8);
         y += 22;
+        ctx.font = '12px monospace';
+        for (const e of lostItems) {
+          const def = ALL_ITEMS[e.itemId];
+          if (!def) continue;
+          ctx.fillStyle = '#9ca3af';
+          ctx.fillText(`  ${def.icon} ${def.name} × ${e.qty}`, 20, y);
+          y += rowH;
+        }
+      }
+    } else {
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#22c55e';
+      ctx.font = 'bold 18px monospace';
+      ctx.fillText('保留/带回的物品:', 60, listStartY);
+      ctx.font = '14px monospace';
+      let y = listStartY + 30;
+      for (const e of keptItems) {
+        const def = ALL_ITEMS[e.itemId];
+        if (!def) continue;
+        ctx.fillStyle = '#9ca3af';
+        ctx.fillText(`  ${def.icon} ${def.name} × ${e.qty}  (¥${def.value * e.qty})`, 70, y);
+        y += rowH;
+      }
+      if (lostItems.length > 0) {
+        ctx.fillStyle = '#ef4444';
+        ctx.font = 'bold 18px monospace';
+        ctx.fillText('丢失的物品:', W / 2 + 60, listStartY);
+        ctx.font = '14px monospace';
+        y = listStartY + 30;
+        for (const e of lostItems) {
+          const def = ALL_ITEMS[e.itemId];
+          if (!def) continue;
+          ctx.fillStyle = '#9ca3af';
+          ctx.fillText(`  ${def.icon} ${def.name} × ${e.qty}`, W / 2 + 70, y);
+          y += rowH;
+        }
       }
     }
 
-    const btnW = 240, btnH = 54;
+    const btnW = smallScreen ? Math.min(260, W - 48) : 240;
+    const btnH = smallScreen ? 50 : 54;
     const btnX = W / 2 - btnW / 2;
-    const btnY = H - btnH - 40;
+    const btnY = H - btnH - (smallScreen ? 24 : 40);
     this.backBtn = { x: btnX, y: btnY, w: btnW, h: btnH };
     const hover = mx >= btnX && mx <= btnX + btnW && my >= btnY && my <= btnY + btnH;
 
@@ -403,15 +441,15 @@ export class ResultUI {
     ctx.lineWidth = 2;
     ctx.strokeRect(btnX + 0.5, btnY + 0.5, btnW - 1, btnH - 1);
     ctx.fillStyle = hover ? '#0a0a0a' : '#fbbf24';
-    ctx.font = 'bold 20px monospace';
+    ctx.font = `bold ${smallScreen ? 18 : 20}px monospace`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('← 返回主菜单', btnX + btnW / 2, btnY + btnH / 2);
 
     ctx.fillStyle = '#6b7280';
-    ctx.font = '12px monospace';
+    ctx.font = smallScreen ? '10px monospace' : '12px monospace';
     ctx.textBaseline = 'top';
-    ctx.fillText('(或按 [ENTER])', W / 2, btnY + btnH + 8);
+    ctx.fillText('(或按 [ENTER])', W / 2, btnY + btnH + (smallScreen ? 4 : 8));
   }
 
   handleClick(mx: number, my: number): 'menu' | null {

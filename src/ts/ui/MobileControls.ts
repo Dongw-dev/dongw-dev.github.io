@@ -19,6 +19,7 @@ interface VirtualButton {
   color: string;
   activeColor: string;
   pressed: boolean;
+  toggle?: boolean;
 }
 
 export class MobileControls {
@@ -29,7 +30,7 @@ export class MobileControls {
   private joystickBaseY = 0;
   private joystickStickX = 0;
   private joystickStickY = 0;
-  private joystickActive = false;
+  private joystickOwnerId: number | null = null;
 
   private buttons: VirtualButton[] = [];
   private canvas: HTMLCanvasElement;
@@ -39,7 +40,8 @@ export class MobileControls {
   private aimTouchId: number | null = null;
   private aimStartTime = 0;
   private aimLongPressTriggered = false;
-  private aimDown = false;
+  aimLockEnabled = false;
+  aimLockTargetId: string | null = null;
 
   constructor(canvas: HTMLCanvasElement, input: Input) {
     this.canvas = canvas;
@@ -59,6 +61,7 @@ export class MobileControls {
       { key: 'f', label: '检', cx: 0, cy: 0, r: baseSize * 0.5, color: '#4b5563', activeColor: '#22c55e', pressed: false },
       { key: 'medkit', label: '+', cx: 0, cy: 0, r: baseSize * 0.45, color: '#7f1d1d', activeColor: '#ef4444', pressed: false },
       { key: 'fire', label: '●', cx: 0, cy: 0, r: baseSize * 0.7, color: '#7f1d1d', activeColor: '#ef4444', pressed: false },
+      { key: 'aimlock', label: '🎯', cx: 0, cy: 0, r: baseSize * 0.45, color: '#1e3a5f', activeColor: '#22c55e', pressed: false, toggle: true },
     ];
     this.repositionButtons(W, H);
   }
@@ -87,6 +90,10 @@ export class MobileControls {
     fBtn.cx = W - pad - btnR * 4.6;
     fBtn.cy = H * 0.55 + btnR * 0.9;
 
+    const aimBtn = this.buttons.find(b => b.key === 'aimlock')!;
+    aimBtn.cx = W - pad - btnR * 4.6;
+    aimBtn.cy = H * 0.55 + btnR * 2.4;
+
     this.joystickBaseX = pad + 80;
     this.joystickBaseY = H - pad - 80;
   }
@@ -106,7 +113,7 @@ export class MobileControls {
     }
     this.assignments.clear();
 
-    this.joystickActive = false;
+    this.joystickOwnerId = null;
     this.joystickStickX = this.joystickBaseX;
     this.joystickStickY = this.joystickBaseY;
     this.input.virtualMoveX = 0;
@@ -114,8 +121,9 @@ export class MobileControls {
 
     this.aimTouchId = null;
     this.aimLongPressTriggered = false;
-    this.aimDown = false;
     this.input.mouseDown = false;
+    this.aimLockEnabled = false;
+    this.aimLockTargetId = null;
   }
 
   private attachEvents() {
@@ -153,29 +161,22 @@ export class MobileControls {
         continue;
       }
 
-      if (this.joystickActive) {
-        if (!this.hideControls) {
+      if (this.joystickOwnerId === null && !this.hideControls) {
+        if (x < W * 0.4) {
+          this.joystickOwnerId = t.identifier;
+          this.joystickBaseX = x;
+          this.joystickBaseY = y;
+          this.joystickStickX = x;
+          this.joystickStickY = y;
           this.updateJoystick(x, y);
           this.assignments.set(t.identifier, { id: t.identifier, role: 'joystick' });
           continue;
         }
       }
 
-      if (x < W * 0.4 && !this.hideControls) {
-        this.joystickActive = true;
-        this.joystickBaseX = x;
-        this.joystickBaseY = y;
-        this.joystickStickX = x;
-        this.joystickStickY = y;
-        this.updateJoystick(x, y);
-        this.assignments.set(t.identifier, { id: t.identifier, role: 'joystick' });
-        continue;
-      }
-
       this.aimTouchId = t.identifier;
       this.aimStartTime = performance.now();
       this.aimLongPressTriggered = false;
-      this.aimDown = false;
       this.input.mouseX = x;
       this.input.mouseY = y;
       this.assignments.set(t.identifier, { id: t.identifier, role: 'aim', startTime: performance.now(), longPressTriggered: false });
@@ -211,15 +212,22 @@ export class MobileControls {
 
       if (a.role === 'button' && a.buttonKey) {
         const b = this.buttons.find(bb => bb.key === a.buttonKey);
-        if (b) b.pressed = false;
-        if (a.buttonKey === 'fire') {
-          this.input.mouseDown = false;
-          this.input.mouseJustReleased = true;
-        } else {
-          this.input.releaseVirtualKey(a.buttonKey);
+        if (b) {
+          if (b.toggle) {
+            this.aimLockEnabled = !this.aimLockEnabled;
+            b.pressed = this.aimLockEnabled;
+          } else {
+            b.pressed = false;
+            if (a.buttonKey === 'fire') {
+              this.input.mouseDown = false;
+              this.input.mouseJustReleased = true;
+            } else {
+              this.input.releaseVirtualKey(a.buttonKey);
+            }
+          }
         }
       } else if (a.role === 'joystick') {
-        this.joystickActive = false;
+        this.joystickOwnerId = null;
         this.joystickStickX = this.joystickBaseX;
         this.joystickStickY = this.joystickBaseY;
         this.input.virtualMoveX = 0;
@@ -235,7 +243,6 @@ export class MobileControls {
         if (this.aimTouchId === t.identifier) {
           this.aimTouchId = null;
           this.aimLongPressTriggered = false;
-          this.aimDown = false;
         }
       }
     }
@@ -254,7 +261,6 @@ export class MobileControls {
     if (this.aimLongPressTriggered) return;
     if (performance.now() - this.aimStartTime > 350) {
       this.aimLongPressTriggered = true;
-      this.aimDown = true;
       this.input.mouseDown = true;
       this.input.mouseJustPressed = true;
       const a = this.assignments.get(this.aimTouchId);
@@ -291,8 +297,8 @@ export class MobileControls {
 
     ctx.save();
 
-    if (this.joystickActive || this.assignments.size === 0) {
-      ctx.globalAlpha = this.joystickActive ? 0.85 : 0.3;
+    if (this.joystickOwnerId === null) {
+      ctx.globalAlpha = 0.3;
       ctx.fillStyle = '#2a2f3a';
       ctx.beginPath();
       ctx.arc(this.joystickBaseX, this.joystickBaseY, this.joystickRadius, 0, Math.PI * 2);
@@ -300,9 +306,16 @@ export class MobileControls {
       ctx.strokeStyle = '#6b7280';
       ctx.lineWidth = 2;
       ctx.stroke();
-    }
+    } else {
+      ctx.globalAlpha = 0.85;
+      ctx.fillStyle = '#2a2f3a';
+      ctx.beginPath();
+      ctx.arc(this.joystickBaseX, this.joystickBaseY, this.joystickRadius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#6b7280';
+      ctx.lineWidth = 2;
+      ctx.stroke();
 
-    if (this.joystickActive) {
       ctx.globalAlpha = 0.9;
       ctx.fillStyle = '#fbbf24';
       ctx.beginPath();
@@ -328,6 +341,20 @@ export class MobileControls {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(b.label, b.cx, b.cy);
+    }
+
+    if (this.aimLockEnabled) {
+      ctx.globalAlpha = 0.6;
+      ctx.strokeStyle = '#22c55e';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      ctx.strokeRect(8, 8, 130, 24);
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#22c55e';
+      ctx.font = 'bold 11px monospace';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('🎯 自动锁定: ON', 14, 20);
     }
 
     ctx.restore();

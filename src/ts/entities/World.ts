@@ -55,6 +55,7 @@ export class World {
   containers: LootContainer[] = [];
   playerGrid = new SpatialGrid<{ x: number; y: number; r: number }>();
   containerGrid = new SpatialGrid<{ x: number; y: number; r: number }>();
+  aimLockEnabled = false;
 
   camera = { x: 0, y: 0, shake: 0 };
   dead = false;
@@ -187,7 +188,14 @@ export class World {
     const step = base * speedMult * dt;
     this.tryMove(dx * step, dy * step);
 
-    const mx = input.mouseX, my = input.mouseY;
+    let mx = input.mouseX, my = input.mouseY;
+    if (this.aimLockEnabled) {
+      const nearest = this.findNearestEnemy();
+      if (nearest) {
+        mx = nearest.x - this.camera.x + window.innerWidth / 2;
+        my = nearest.y - this.camera.y + window.innerHeight / 2;
+      }
+    }
     const targetWX = mx + this.camera.x - window.innerWidth / 2;
     const targetWY = my + this.camera.y - window.innerHeight / 2;
     this.pFacing = Math.atan2(targetWY - this.pY, targetWX - this.pX);
@@ -239,6 +247,17 @@ export class World {
     if (!this.map.circleHitsWall(this.pX, ny, r)) this.pY = ny;
     this.pX = Math.max(r, Math.min(WORLD_W - r, this.pX));
     this.pY = Math.max(r, Math.min(WORLD_H - r, this.pY));
+  }
+
+  findNearestEnemy(maxDist = 1200): Enemy | null {
+    let best: Enemy | null = null;
+    let bestD = Infinity;
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      const d = Math.hypot(e.x - this.pX, e.y - this.pY);
+      if (d < bestD && d <= maxDist) { bestD = d; best = e; }
+    }
+    return best;
   }
 
   private tryReload() {

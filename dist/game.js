@@ -1176,6 +1176,7 @@ var World = class {
     this.containers = [];
     this.playerGrid = new SpatialGrid();
     this.containerGrid = new SpatialGrid();
+    this.aimLockEnabled = false;
     this.camera = { x: 0, y: 0, shake: 0 };
     this.dead = false;
     this.sessionKills = 0;
@@ -1294,7 +1295,14 @@ var World = class {
     }
     const step = base * speedMult * dt;
     this.tryMove(dx * step, dy * step);
-    const mx = input2.mouseX, my = input2.mouseY;
+    let mx = input2.mouseX, my = input2.mouseY;
+    if (this.aimLockEnabled) {
+      const nearest = this.findNearestEnemy();
+      if (nearest) {
+        mx = nearest.x - this.camera.x + window.innerWidth / 2;
+        my = nearest.y - this.camera.y + window.innerHeight / 2;
+      }
+    }
     const targetWX = mx + this.camera.x - window.innerWidth / 2;
     const targetWY = my + this.camera.y - window.innerHeight / 2;
     this.pFacing = Math.atan2(targetWY - this.pY, targetWX - this.pX);
@@ -1342,6 +1350,19 @@ var World = class {
     if (!this.map.circleHitsWall(this.pX, ny, r)) this.pY = ny;
     this.pX = Math.max(r, Math.min(WORLD_W - r, this.pX));
     this.pY = Math.max(r, Math.min(WORLD_H - r, this.pY));
+  }
+  findNearestEnemy(maxDist = 1200) {
+    let best = null;
+    let bestD = Infinity;
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      const d = Math.hypot(e.x - this.pX, e.y - this.pY);
+      if (d < bestD && d <= maxDist) {
+        bestD = d;
+        best = e;
+      }
+    }
+    return best;
   }
   tryReload() {
     const p = this.player;
@@ -2485,45 +2506,82 @@ var ResultUI = class {
     this.backBtn = { x: 0, y: 0, w: 0, h: 0 };
   }
   draw(ctx2, W, H, success, lootValue, kills, survivedTime, keptItems, lostItems, mx = 0, my = 0) {
-    ctx2.fillStyle = "rgba(0,0,0,0.9)";
+    const smallScreen = W < 960 || H < 600;
+    ctx2.fillStyle = "rgba(0,0,0,0.92)";
     ctx2.fillRect(0, 0, W, H);
+    const titleY = smallScreen ? 70 : 120;
+    const titleSize = smallScreen ? 32 : 48;
     ctx2.fillStyle = success ? "#22c55e" : "#ef4444";
-    ctx2.font = "bold 48px monospace";
+    ctx2.font = `bold ${titleSize}px monospace`;
     ctx2.textAlign = "center";
-    ctx2.fillText(success ? "\u64A4\u79BB\u6210\u529F" : "\u884C\u52A8\u5931\u8D25", W / 2, 120);
+    ctx2.fillText(success ? "\u64A4\u79BB\u6210\u529F" : "\u884C\u52A8\u5931\u8D25", W / 2, titleY);
+    const statY = titleY + (smallScreen ? 30 : 50);
     ctx2.fillStyle = "#e5e7eb";
-    ctx2.font = "18px monospace";
-    ctx2.fillText(`\u5B58\u6D3B\u65F6\u957F: ${Math.floor(survivedTime)}s   \u51FB\u6740: ${kills}   \u6218\u5229\u54C1\u4EF7\u503C: \xA5${lootValue}`, W / 2, 170);
-    ctx2.textAlign = "left";
-    ctx2.fillStyle = "#22c55e";
-    ctx2.font = "bold 18px monospace";
-    ctx2.fillText("\u4FDD\u7559/\u5E26\u56DE\u7684\u7269\u54C1:", 60, 230);
-    ctx2.font = "14px monospace";
-    let y = 260;
-    for (const e of keptItems) {
-      const def = ALL_ITEMS[e.itemId];
-      if (!def) continue;
-      ctx2.fillStyle = "#9ca3af";
-      ctx2.fillText(`  ${def.icon} ${def.name} \xD7 ${e.qty}  (\xA5${def.value * e.qty})`, 70, y);
-      y += 22;
-    }
-    if (lostItems.length > 0) {
-      ctx2.fillStyle = "#ef4444";
-      ctx2.font = "bold 18px monospace";
-      ctx2.fillText("\u4E22\u5931\u7684\u7269\u54C1:", W / 2 + 60, 230);
-      ctx2.font = "14px monospace";
-      y = 260;
-      for (const e of lostItems) {
+    ctx2.font = smallScreen ? "13px monospace" : "18px monospace";
+    ctx2.fillText(`\u5B58\u6D3B ${Math.floor(survivedTime)}s  \u51FB\u6740 ${kills}  \u6218\u5229\u54C1 \xA5${lootValue}`, W / 2, statY);
+    const listStartY = statY + (smallScreen ? 28 : 60);
+    const rowH = smallScreen ? 18 : 22;
+    if (smallScreen) {
+      ctx2.textAlign = "left";
+      ctx2.fillStyle = "#22c55e";
+      ctx2.font = "bold 14px monospace";
+      ctx2.fillText("\u4FDD\u7559\u7684:", 16, listStartY);
+      ctx2.font = "12px monospace";
+      let y = listStartY + 16;
+      for (const e of keptItems) {
         const def = ALL_ITEMS[e.itemId];
         if (!def) continue;
         ctx2.fillStyle = "#9ca3af";
-        ctx2.fillText(`  ${def.icon} ${def.name} \xD7 ${e.qty}`, W / 2 + 70, y);
+        ctx2.fillText(`  ${def.icon} ${def.name} \xD7 ${e.qty}  \xA5${def.value * e.qty}`, 20, y);
+        y += rowH;
+      }
+      if (lostItems.length > 0) {
+        ctx2.fillStyle = "#ef4444";
+        ctx2.font = "bold 14px monospace";
+        ctx2.fillText("\u4E22\u5931\u7684:", 16, y + 8);
         y += 22;
+        ctx2.font = "12px monospace";
+        for (const e of lostItems) {
+          const def = ALL_ITEMS[e.itemId];
+          if (!def) continue;
+          ctx2.fillStyle = "#9ca3af";
+          ctx2.fillText(`  ${def.icon} ${def.name} \xD7 ${e.qty}`, 20, y);
+          y += rowH;
+        }
+      }
+    } else {
+      ctx2.textAlign = "left";
+      ctx2.fillStyle = "#22c55e";
+      ctx2.font = "bold 18px monospace";
+      ctx2.fillText("\u4FDD\u7559/\u5E26\u56DE\u7684\u7269\u54C1:", 60, listStartY);
+      ctx2.font = "14px monospace";
+      let y = listStartY + 30;
+      for (const e of keptItems) {
+        const def = ALL_ITEMS[e.itemId];
+        if (!def) continue;
+        ctx2.fillStyle = "#9ca3af";
+        ctx2.fillText(`  ${def.icon} ${def.name} \xD7 ${e.qty}  (\xA5${def.value * e.qty})`, 70, y);
+        y += rowH;
+      }
+      if (lostItems.length > 0) {
+        ctx2.fillStyle = "#ef4444";
+        ctx2.font = "bold 18px monospace";
+        ctx2.fillText("\u4E22\u5931\u7684\u7269\u54C1:", W / 2 + 60, listStartY);
+        ctx2.font = "14px monospace";
+        y = listStartY + 30;
+        for (const e of lostItems) {
+          const def = ALL_ITEMS[e.itemId];
+          if (!def) continue;
+          ctx2.fillStyle = "#9ca3af";
+          ctx2.fillText(`  ${def.icon} ${def.name} \xD7 ${e.qty}`, W / 2 + 70, y);
+          y += rowH;
+        }
       }
     }
-    const btnW = 240, btnH = 54;
+    const btnW = smallScreen ? Math.min(260, W - 48) : 240;
+    const btnH = smallScreen ? 50 : 54;
     const btnX = W / 2 - btnW / 2;
-    const btnY = H - btnH - 40;
+    const btnY = H - btnH - (smallScreen ? 24 : 40);
     this.backBtn = { x: btnX, y: btnY, w: btnW, h: btnH };
     const hover = mx >= btnX && mx <= btnX + btnW && my >= btnY && my <= btnY + btnH;
     ctx2.fillStyle = hover ? "#fbbf24" : "#1f2937";
@@ -2532,14 +2590,14 @@ var ResultUI = class {
     ctx2.lineWidth = 2;
     ctx2.strokeRect(btnX + 0.5, btnY + 0.5, btnW - 1, btnH - 1);
     ctx2.fillStyle = hover ? "#0a0a0a" : "#fbbf24";
-    ctx2.font = "bold 20px monospace";
+    ctx2.font = `bold ${smallScreen ? 18 : 20}px monospace`;
     ctx2.textAlign = "center";
     ctx2.textBaseline = "middle";
     ctx2.fillText("\u2190 \u8FD4\u56DE\u4E3B\u83DC\u5355", btnX + btnW / 2, btnY + btnH / 2);
     ctx2.fillStyle = "#6b7280";
-    ctx2.font = "12px monospace";
+    ctx2.font = smallScreen ? "10px monospace" : "12px monospace";
     ctx2.textBaseline = "top";
-    ctx2.fillText("(\u6216\u6309 [ENTER])", W / 2, btnY + btnH + 8);
+    ctx2.fillText("(\u6216\u6309 [ENTER])", W / 2, btnY + btnH + (smallScreen ? 4 : 8));
   }
   handleClick(mx, my) {
     if (mx >= this.backBtn.x && mx <= this.backBtn.x + this.backBtn.w && my >= this.backBtn.y && my <= this.backBtn.y + this.backBtn.h) {
@@ -2997,13 +3055,14 @@ var MobileControls = class {
     this.joystickBaseY = 0;
     this.joystickStickX = 0;
     this.joystickStickY = 0;
-    this.joystickActive = false;
+    this.joystickOwnerId = null;
     this.buttons = [];
     this.hideControls = false;
     this.aimTouchId = null;
     this.aimStartTime = 0;
     this.aimLongPressTriggered = false;
-    this.aimDown = false;
+    this.aimLockEnabled = false;
+    this.aimLockTargetId = null;
     this.canvas = canvas2;
     this.input = input2;
     this.setupButtons();
@@ -3018,7 +3077,8 @@ var MobileControls = class {
       { key: "tab", label: "\u5305", cx: 0, cy: 0, r: baseSize * 0.5, color: "#4b5563", activeColor: "#fbbf24", pressed: false },
       { key: "f", label: "\u68C0", cx: 0, cy: 0, r: baseSize * 0.5, color: "#4b5563", activeColor: "#22c55e", pressed: false },
       { key: "medkit", label: "+", cx: 0, cy: 0, r: baseSize * 0.45, color: "#7f1d1d", activeColor: "#ef4444", pressed: false },
-      { key: "fire", label: "\u25CF", cx: 0, cy: 0, r: baseSize * 0.7, color: "#7f1d1d", activeColor: "#ef4444", pressed: false }
+      { key: "fire", label: "\u25CF", cx: 0, cy: 0, r: baseSize * 0.7, color: "#7f1d1d", activeColor: "#ef4444", pressed: false },
+      { key: "aimlock", label: "\u{1F3AF}", cx: 0, cy: 0, r: baseSize * 0.45, color: "#1e3a5f", activeColor: "#22c55e", pressed: false, toggle: true }
     ];
     this.repositionButtons(W, H);
   }
@@ -3040,6 +3100,9 @@ var MobileControls = class {
     const fBtn = this.buttons.find((b) => b.key === "f");
     fBtn.cx = W - pad - btnR * 4.6;
     fBtn.cy = H * 0.55 + btnR * 0.9;
+    const aimBtn = this.buttons.find((b) => b.key === "aimlock");
+    aimBtn.cx = W - pad - btnR * 4.6;
+    aimBtn.cy = H * 0.55 + btnR * 2.4;
     this.joystickBaseX = pad + 80;
     this.joystickBaseY = H - pad - 80;
   }
@@ -3056,15 +3119,16 @@ var MobileControls = class {
       }
     }
     this.assignments.clear();
-    this.joystickActive = false;
+    this.joystickOwnerId = null;
     this.joystickStickX = this.joystickBaseX;
     this.joystickStickY = this.joystickBaseY;
     this.input.virtualMoveX = 0;
     this.input.virtualMoveY = 0;
     this.aimTouchId = null;
     this.aimLongPressTriggered = false;
-    this.aimDown = false;
     this.input.mouseDown = false;
+    this.aimLockEnabled = false;
+    this.aimLockTargetId = null;
   }
   attachEvents() {
     const c = this.canvas;
@@ -3095,27 +3159,21 @@ var MobileControls = class {
         this.assignments.set(t.identifier, { id: t.identifier, role: "button", buttonKey: hitButton.key });
         continue;
       }
-      if (this.joystickActive) {
-        if (!this.hideControls) {
+      if (this.joystickOwnerId === null && !this.hideControls) {
+        if (x < W * 0.4) {
+          this.joystickOwnerId = t.identifier;
+          this.joystickBaseX = x;
+          this.joystickBaseY = y;
+          this.joystickStickX = x;
+          this.joystickStickY = y;
           this.updateJoystick(x, y);
           this.assignments.set(t.identifier, { id: t.identifier, role: "joystick" });
           continue;
         }
       }
-      if (x < W * 0.4 && !this.hideControls) {
-        this.joystickActive = true;
-        this.joystickBaseX = x;
-        this.joystickBaseY = y;
-        this.joystickStickX = x;
-        this.joystickStickY = y;
-        this.updateJoystick(x, y);
-        this.assignments.set(t.identifier, { id: t.identifier, role: "joystick" });
-        continue;
-      }
       this.aimTouchId = t.identifier;
       this.aimStartTime = performance.now();
       this.aimLongPressTriggered = false;
-      this.aimDown = false;
       this.input.mouseX = x;
       this.input.mouseY = y;
       this.assignments.set(t.identifier, { id: t.identifier, role: "aim", startTime: performance.now(), longPressTriggered: false });
@@ -3145,15 +3203,22 @@ var MobileControls = class {
       this.assignments.delete(t.identifier);
       if (a.role === "button" && a.buttonKey) {
         const b = this.buttons.find((bb) => bb.key === a.buttonKey);
-        if (b) b.pressed = false;
-        if (a.buttonKey === "fire") {
-          this.input.mouseDown = false;
-          this.input.mouseJustReleased = true;
-        } else {
-          this.input.releaseVirtualKey(a.buttonKey);
+        if (b) {
+          if (b.toggle) {
+            this.aimLockEnabled = !this.aimLockEnabled;
+            b.pressed = this.aimLockEnabled;
+          } else {
+            b.pressed = false;
+            if (a.buttonKey === "fire") {
+              this.input.mouseDown = false;
+              this.input.mouseJustReleased = true;
+            } else {
+              this.input.releaseVirtualKey(a.buttonKey);
+            }
+          }
         }
       } else if (a.role === "joystick") {
-        this.joystickActive = false;
+        this.joystickOwnerId = null;
         this.joystickStickX = this.joystickBaseX;
         this.joystickStickY = this.joystickBaseY;
         this.input.virtualMoveX = 0;
@@ -3169,7 +3234,6 @@ var MobileControls = class {
         if (this.aimTouchId === t.identifier) {
           this.aimTouchId = null;
           this.aimLongPressTriggered = false;
-          this.aimDown = false;
         }
       }
     }
@@ -3186,7 +3250,6 @@ var MobileControls = class {
     if (this.aimLongPressTriggered) return;
     if (performance.now() - this.aimStartTime > 350) {
       this.aimLongPressTriggered = true;
-      this.aimDown = true;
       this.input.mouseDown = true;
       this.input.mouseJustPressed = true;
       const a = this.assignments.get(this.aimTouchId);
@@ -3219,8 +3282,8 @@ var MobileControls = class {
   draw(ctx2) {
     if (this.hideControls) return;
     ctx2.save();
-    if (this.joystickActive || this.assignments.size === 0) {
-      ctx2.globalAlpha = this.joystickActive ? 0.85 : 0.3;
+    if (this.joystickOwnerId === null) {
+      ctx2.globalAlpha = 0.3;
       ctx2.fillStyle = "#2a2f3a";
       ctx2.beginPath();
       ctx2.arc(this.joystickBaseX, this.joystickBaseY, this.joystickRadius, 0, Math.PI * 2);
@@ -3228,8 +3291,15 @@ var MobileControls = class {
       ctx2.strokeStyle = "#6b7280";
       ctx2.lineWidth = 2;
       ctx2.stroke();
-    }
-    if (this.joystickActive) {
+    } else {
+      ctx2.globalAlpha = 0.85;
+      ctx2.fillStyle = "#2a2f3a";
+      ctx2.beginPath();
+      ctx2.arc(this.joystickBaseX, this.joystickBaseY, this.joystickRadius, 0, Math.PI * 2);
+      ctx2.fill();
+      ctx2.strokeStyle = "#6b7280";
+      ctx2.lineWidth = 2;
+      ctx2.stroke();
       ctx2.globalAlpha = 0.9;
       ctx2.fillStyle = "#fbbf24";
       ctx2.beginPath();
@@ -3253,6 +3323,19 @@ var MobileControls = class {
       ctx2.textAlign = "center";
       ctx2.textBaseline = "middle";
       ctx2.fillText(b.label, b.cx, b.cy);
+    }
+    if (this.aimLockEnabled) {
+      ctx2.globalAlpha = 0.6;
+      ctx2.strokeStyle = "#22c55e";
+      ctx2.lineWidth = 2;
+      ctx2.setLineDash([4, 3]);
+      ctx2.strokeRect(8, 8, 130, 24);
+      ctx2.setLineDash([]);
+      ctx2.fillStyle = "#22c55e";
+      ctx2.font = "bold 11px monospace";
+      ctx2.textAlign = "left";
+      ctx2.textBaseline = "middle";
+      ctx2.fillText("\u{1F3AF} \u81EA\u52A8\u9501\u5B9A: ON", 14, 20);
     }
     ctx2.restore();
   }
@@ -3437,6 +3520,7 @@ function update(dt) {
       input.endFrame();
       return;
     }
+    if (mobileControls) world.aimLockEnabled = mobileControls.aimLockEnabled;
     world.update(dt, input, remainingTime);
     if (world.dead) {
       finishSession(false);

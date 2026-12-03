@@ -202,6 +202,7 @@ function update(dt: number) {
       input.endFrame();
       return;
     }
+    if (mobileControls) world.aimLockEnabled = mobileControls.aimLockEnabled;
     world.update(dt, input, remainingTime);
 
     if (world.dead) {
