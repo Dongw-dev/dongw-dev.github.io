@@ -15,10 +15,9 @@ export class Input {
   private justPressedSet = new Set<string>();
   private justReleasedSet = new Set<string>();
 
-  private aimingTouchId: number | null = null;
-  private touchStartX = 0;
-  private touchStartY = 0;
   private touchStartTime = 0;
+  private longPressTriggered = false;
+  private aimingTouchId: number | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     this.isTouchDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
@@ -61,27 +60,16 @@ export class Input {
     canvas.addEventListener('touchcancel', (e) => this.handleTouchEnd(e), { passive: false });
   }
 
-  private isInVirtualControlArea(tx: number, ty: number, w: number, h: number): boolean {
-    const leftZone = tx < w * 0.4 && ty > h * 0.4;
-    const rightZone = tx > w * 0.5;
-    return leftZone || rightZone;
-  }
-
   private handleTouchStart(e: TouchEvent, canvas: HTMLCanvasElement) {
     e.preventDefault();
     if (this.aimingTouchId === null && e.touches.length > 0) {
       const t = e.touches[0];
+      this.aimingTouchId = t.identifier;
       const r = canvas.getBoundingClientRect();
-      const tx = t.clientX - r.left;
-      const ty = t.clientY - r.top;
-      if (!this.isInVirtualControlArea(tx, ty, canvas.width, canvas.height)) {
-        this.mouseX = tx;
-        this.mouseY = ty;
-        this.aimingTouchId = t.identifier;
-        this.touchStartX = tx;
-        this.touchStartY = ty;
-        this.touchStartTime = performance.now();
-      }
+      this.mouseX = t.clientX - r.left;
+      this.mouseY = t.clientY - r.top;
+      this.touchStartTime = performance.now();
+      this.longPressTriggered = false;
     }
   }
 
@@ -103,19 +91,29 @@ export class Input {
   private handleTouchEnd(e: TouchEvent) {
     e.preventDefault();
     if (this.aimingTouchId !== null) {
-      const stillThere = Array.from(e.touches).some(t => t.identifier === this.aimingTouchId);
-      if (!stillThere) {
-        const dt = performance.now() - this.touchStartTime;
-        const dist = Math.hypot(this.mouseX - this.touchStartX, this.mouseY - this.touchStartY);
-        if (dt < 300 && dist < 15) {
+      const stillAiming = Array.from(e.touches).some(t => t.identifier === this.aimingTouchId);
+      if (!stillAiming) {
+        if (this.longPressTriggered) {
+          this.mouseDown = false;
+          this.mouseJustReleased = true;
+        } else {
           this.mouseJustPressed = true;
+          this.mouseDown = false;
         }
         this.aimingTouchId = null;
+        this.longPressTriggered = false;
       }
     }
   }
 
-  update(_dt: number) {
+  update(dt: number) {
+    if (this.aimingTouchId !== null && !this.longPressTriggered) {
+      if (performance.now() - this.touchStartTime > 350) {
+        this.longPressTriggered = true;
+        this.mouseDown = true;
+        this.mouseJustPressed = true;
+      }
+    }
   }
 
   pressVirtualKey(key: string) {
