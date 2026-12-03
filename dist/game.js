@@ -3075,7 +3075,7 @@ var MobileControls = class {
     this.buttons = [
       { key: "r", label: "\u6362", cx: 0, cy: 0, r: baseSize * 0.5, color: "#4b5563", activeColor: "#fbbf24", pressed: false },
       { key: "tab", label: "\u5305", cx: 0, cy: 0, r: baseSize * 0.5, color: "#4b5563", activeColor: "#fbbf24", pressed: false },
-      { key: "f", label: "\u68C0", cx: 0, cy: 0, r: baseSize * 0.5, color: "#4b5563", activeColor: "#22c55e", pressed: false },
+      { key: "f", label: "\u6361", cx: 0, cy: 0, r: baseSize * 0.5, color: "#4b5563", activeColor: "#22c55e", pressed: false },
       { key: "medkit", label: "+", cx: 0, cy: 0, r: baseSize * 0.45, color: "#7f1d1d", activeColor: "#ef4444", pressed: false },
       { key: "fire", label: "\u25CF", cx: 0, cy: 0, r: baseSize * 0.7, color: "#7f1d1d", activeColor: "#ef4444", pressed: false },
       { key: "aimlock", label: "\u{1F3AF}", cx: 0, cy: 0, r: baseSize * 0.45, color: "#1e3a5f", activeColor: "#22c55e", pressed: false, toggle: true }
