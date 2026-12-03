@@ -15,8 +15,6 @@ export class Input {
   private justPressedSet = new Set<string>();
   private justReleasedSet = new Set<string>();
 
-  private touchStartTime = 0;
-  private longPressTriggered = false;
   private aimingTouchId: number | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -60,16 +58,24 @@ export class Input {
     canvas.addEventListener('touchcancel', (e) => this.handleTouchEnd(e), { passive: false });
   }
 
+  private isInVirtualControlArea(tx: number, ty: number, w: number, h: number): boolean {
+    const leftZone = tx < w * 0.4 && ty > h * 0.4;
+    const rightZone = tx > w * 0.5;
+    return leftZone || rightZone;
+  }
+
   private handleTouchStart(e: TouchEvent, canvas: HTMLCanvasElement) {
     e.preventDefault();
     if (this.aimingTouchId === null && e.touches.length > 0) {
       const t = e.touches[0];
-      this.aimingTouchId = t.identifier;
       const r = canvas.getBoundingClientRect();
-      this.mouseX = t.clientX - r.left;
-      this.mouseY = t.clientY - r.top;
-      this.touchStartTime = performance.now();
-      this.longPressTriggered = false;
+      const tx = t.clientX - r.left;
+      const ty = t.clientY - r.top;
+      if (!this.isInVirtualControlArea(tx, ty, canvas.width, canvas.height)) {
+        this.mouseX = tx;
+        this.mouseY = ty;
+        this.aimingTouchId = t.identifier;
+      }
     }
   }
 
@@ -91,29 +97,14 @@ export class Input {
   private handleTouchEnd(e: TouchEvent) {
     e.preventDefault();
     if (this.aimingTouchId !== null) {
-      const stillAiming = Array.from(e.touches).some(t => t.identifier === this.aimingTouchId);
-      if (!stillAiming) {
-        if (this.longPressTriggered) {
-          this.mouseDown = false;
-          this.mouseJustReleased = true;
-        } else {
-          this.mouseJustPressed = true;
-          this.mouseDown = false;
-        }
+      const stillThere = Array.from(e.touches).some(t => t.identifier === this.aimingTouchId);
+      if (!stillThere) {
         this.aimingTouchId = null;
-        this.longPressTriggered = false;
       }
     }
   }
 
-  update(dt: number) {
-    if (this.aimingTouchId !== null && !this.longPressTriggered) {
-      if (performance.now() - this.touchStartTime > 350) {
-        this.longPressTriggered = true;
-        this.mouseDown = true;
-        this.mouseJustPressed = true;
-      }
-    }
+  update(_dt: number) {
   }
 
   pressVirtualKey(key: string) {

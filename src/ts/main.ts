@@ -181,7 +181,11 @@ function update(dt: number) {
     }
     if (bagOpen) {
       if (input.mouseJustPressed) {
-        inventoryPanel.handleClick(world, input.mouseX, input.mouseY);
+        const action = inventoryPanel.handleClick(world, input.mouseX, input.mouseY);
+        if (action === 'close') {
+          bagOpen = false;
+          if (mobileControls) mobileControls.setVisible(true);
+        }
       }
       input.endFrame();
       return;
@@ -236,6 +240,10 @@ function update(dt: number) {
       phase = 'menu';
       world = null;
     }
+    if (input.mouseJustPressed) {
+      const action = resultUI.handleClick(input.mouseX, input.mouseY);
+      if (action === 'menu') { phase = 'menu'; world = null; }
+    }
   }
 
   input.endFrame();
@@ -278,7 +286,7 @@ function render(alpha: number) {
       mobileControls.draw(ctx);
     }
   } else if (phase === 'result' && lastResult) {
-    resultUI.draw(ctx, canvas.width, canvas.height, lastResult.success, lastResult.lootValue, lastResult.kills, lastResult.survivedTime, lastResult.kept, lastResult.lost);
+    resultUI.draw(ctx, canvas.width, canvas.height, lastResult.success, lastResult.lootValue, lastResult.kills, lastResult.survivedTime, lastResult.kept, lastResult.lost, input.mouseX, input.mouseY);
   }
 
   ctx.fillStyle = bagOpen ? '#fbbf24' : '#444';

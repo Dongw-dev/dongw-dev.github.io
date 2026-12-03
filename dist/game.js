@@ -76,8 +76,6 @@ var Input = class {
     this.isTouchDevice = false;
     this.justPressedSet = /* @__PURE__ */ new Set();
     this.justReleasedSet = /* @__PURE__ */ new Set();
-    this.touchStartTime = 0;
-    this.longPressTriggered = false;
     this.aimingTouchId = null;
     this.isTouchDevice = "ontouchstart" in window || navigator.maxTouchPoints > 0;
     window.addEventListener("keydown", (e) => {
@@ -116,16 +114,23 @@ var Input = class {
     canvas2.addEventListener("touchend", (e) => this.handleTouchEnd(e), { passive: false });
     canvas2.addEventListener("touchcancel", (e) => this.handleTouchEnd(e), { passive: false });
   }
+  isInVirtualControlArea(tx, ty, w, h) {
+    const leftZone = tx < w * 0.4 && ty > h * 0.4;
+    const rightZone = tx > w * 0.5;
+    return leftZone || rightZone;
+  }
   handleTouchStart(e, canvas2) {
     e.preventDefault();
     if (this.aimingTouchId === null && e.touches.length > 0) {
       const t = e.touches[0];
-      this.aimingTouchId = t.identifier;
       const r = canvas2.getBoundingClientRect();
-      this.mouseX = t.clientX - r.left;
-      this.mouseY = t.clientY - r.top;
-      this.touchStartTime = performance.now();
-      this.longPressTriggered = false;
+      const tx = t.clientX - r.left;
+      const ty = t.clientY - r.top;
+      if (!this.isInVirtualControlArea(tx, ty, canvas2.width, canvas2.height)) {
+        this.mouseX = tx;
+        this.mouseY = ty;
+        this.aimingTouchId = t.identifier;
+      }
     }
   }
   handleTouchMove(e, canvas2) {
@@ -145,28 +150,13 @@ var Input = class {
   handleTouchEnd(e) {
     e.preventDefault();
     if (this.aimingTouchId !== null) {
-      const stillAiming = Array.from(e.touches).some((t) => t.identifier === this.aimingTouchId);
-      if (!stillAiming) {
-        if (this.longPressTriggered) {
-          this.mouseDown = false;
-          this.mouseJustReleased = true;
-        } else {
-          this.mouseJustPressed = true;
-          this.mouseDown = false;
-        }
+      const stillThere = Array.from(e.touches).some((t) => t.identifier === this.aimingTouchId);
+      if (!stillThere) {
         this.aimingTouchId = null;
-        this.longPressTriggered = false;
       }
     }
   }
-  update(dt) {
-    if (this.aimingTouchId !== null && !this.longPressTriggered) {
-      if (performance.now() - this.touchStartTime > 350) {
-        this.longPressTriggered = true;
-        this.mouseDown = true;
-        this.mouseJustPressed = true;
-      }
-    }
+  update(_dt) {
   }
   pressVirtualKey(key) {
     if (!this.keys.has(key)) {
@@ -2538,7 +2528,10 @@ var PrepareUI = class {
   }
 };
 var ResultUI = class {
-  draw(ctx2, W, H, success, lootValue, kills, survivedTime, keptItems, lostItems) {
+  constructor() {
+    this.backBtn = { x: 0, y: 0, w: 0, h: 0 };
+  }
+  draw(ctx2, W, H, success, lootValue, kills, survivedTime, keptItems, lostItems, mx = 0, my = 0) {
     ctx2.fillStyle = "rgba(0,0,0,0.9)";
     ctx2.fillRect(0, 0, W, H);
     ctx2.fillStyle = success ? "#22c55e" : "#ef4444";
@@ -2575,10 +2568,31 @@ var ResultUI = class {
         y += 22;
       }
     }
-    ctx2.fillStyle = "#fbbf24";
-    ctx2.font = "bold 22px monospace";
+    const btnW = 240, btnH = 54;
+    const btnX = W / 2 - btnW / 2;
+    const btnY = H - btnH - 40;
+    this.backBtn = { x: btnX, y: btnY, w: btnW, h: btnH };
+    const hover = mx >= btnX && mx <= btnX + btnW && my >= btnY && my <= btnY + btnH;
+    ctx2.fillStyle = hover ? "#fbbf24" : "#1f2937";
+    ctx2.fillRect(btnX, btnY, btnW, btnH);
+    ctx2.strokeStyle = hover ? "#fde047" : "#4b5563";
+    ctx2.lineWidth = 2;
+    ctx2.strokeRect(btnX + 0.5, btnY + 0.5, btnW - 1, btnH - 1);
+    ctx2.fillStyle = hover ? "#0a0a0a" : "#fbbf24";
+    ctx2.font = "bold 20px monospace";
     ctx2.textAlign = "center";
-    ctx2.fillText("\u6309 [ENTER] \u8FD4\u56DE\u51C6\u5907\u754C\u9762", W / 2, H - 80);
+    ctx2.textBaseline = "middle";
+    ctx2.fillText("\u2190 \u8FD4\u56DE\u4E3B\u83DC\u5355", btnX + btnW / 2, btnY + btnH / 2);
+    ctx2.fillStyle = "#6b7280";
+    ctx2.font = "12px monospace";
+    ctx2.textBaseline = "top";
+    ctx2.fillText("(\u6216\u6309 [ENTER])", W / 2, btnY + btnH + 8);
+  }
+  handleClick(mx, my) {
+    if (mx >= this.backBtn.x && mx <= this.backBtn.x + this.backBtn.w && my >= this.backBtn.y && my <= this.backBtn.y + this.backBtn.h) {
+      return "menu";
+    }
+    return null;
   }
 };
 var InventoryPanel = class {
@@ -2589,6 +2603,7 @@ var InventoryPanel = class {
     this.actions = null;
     this.cellSize = 64;
     this.padding = 8;
+    this.closeBtn = { x: 0, y: 0, w: 0, h: 0 };
   }
   draw(ctx2, W, H, world2, mouseX, mouseY, actions) {
     this.actions = actions;
@@ -2623,7 +2638,20 @@ var InventoryPanel = class {
     ctx2.font = "bold 22px monospace";
     ctx2.textAlign = "center";
     ctx2.textBaseline = "top";
-    ctx2.fillText("\u80CC\u5305 \xB7 \u6309 [TAB] \u5173\u95ED", W / 2, by + 14);
+    ctx2.fillText("\u80CC\u5305", W / 2, by + 14);
+    const closeSize = 40;
+    this.closeBtn = { x: bx + bw - closeSize - 14, y: by + 12, w: closeSize, h: closeSize };
+    const closeHover = mouseX >= this.closeBtn.x && mouseX <= this.closeBtn.x + this.closeBtn.w && mouseY >= this.closeBtn.y && mouseY <= this.closeBtn.y + this.closeBtn.h;
+    ctx2.fillStyle = closeHover ? "#ef4444" : "#374151";
+    ctx2.fillRect(this.closeBtn.x, this.closeBtn.y, this.closeBtn.w, this.closeBtn.h);
+    ctx2.strokeStyle = closeHover ? "#fde047" : "#6b7280";
+    ctx2.lineWidth = 2;
+    ctx2.strokeRect(this.closeBtn.x + 0.5, this.closeBtn.y + 0.5, this.closeBtn.w - 1, this.closeBtn.h - 1);
+    ctx2.fillStyle = closeHover ? "#ffffff" : "#e5e7eb";
+    ctx2.font = "bold 24px monospace";
+    ctx2.textAlign = "center";
+    ctx2.textBaseline = "middle";
+    ctx2.fillText("\u2715", this.closeBtn.x + this.closeBtn.w / 2, this.closeBtn.y + this.closeBtn.h / 2);
     this.drawEquipped(ctx2, bx + 20, by + 60, p, wdef, inv);
     const gridX = bx + 20 + equipPanelW + 20;
     const gridY = by + 60;
@@ -2814,10 +2842,13 @@ var InventoryPanel = class {
     }
   }
   handleClick(world2, mx, my) {
+    if (mx >= this.closeBtn.x && mx <= this.closeBtn.x + this.closeBtn.w && my >= this.closeBtn.y && my <= this.closeBtn.y + this.closeBtn.h) {
+      return "close";
+    }
     const inv = world2.playerInventory;
     const cell = this.cellSize;
     const { x: gx, y: gy } = this.gridRect;
-    if (gx === 0 && gy === 0) return false;
+    if (gx === 0 && gy === 0) return null;
     for (const e of inv.entries) {
       const def = ALL_ITEMS[e.itemId];
       if (!def) continue;
@@ -2828,17 +2859,17 @@ var InventoryPanel = class {
       if (mx >= ex && mx <= ex + ew && my >= ey && my <= ey + eh) {
         if (def.kind === "weapon" && this.actions) {
           this.actions.onSwitchWeapon(e.itemId);
-          return true;
+          return "item";
         } else if (def.kind === "armor" && this.actions) {
           this.actions.onSwitchArmor(e.itemId);
-          return true;
+          return "item";
         } else if (def.kind === "medkit" && this.actions) {
           this.actions.onUseMedkit();
-          return true;
+          return "item";
         }
       }
     }
-    return false;
+    return null;
   }
 };
 var MainMenu = class {
@@ -3384,7 +3415,11 @@ function update(dt) {
     }
     if (bagOpen) {
       if (input.mouseJustPressed) {
-        inventoryPanel.handleClick(world, input.mouseX, input.mouseY);
+        const action = inventoryPanel.handleClick(world, input.mouseX, input.mouseY);
+        if (action === "close") {
+          bagOpen = false;
+          if (mobileControls) mobileControls.setVisible(true);
+        }
       }
       input.endFrame();
       return;
@@ -3434,6 +3469,13 @@ function update(dt) {
       phase = "menu";
       world = null;
     }
+    if (input.mouseJustPressed) {
+      const action = resultUI.handleClick(input.mouseX, input.mouseY);
+      if (action === "menu") {
+        phase = "menu";
+        world = null;
+      }
+    }
   }
   input.endFrame();
 }
@@ -3469,7 +3511,7 @@ function render(alpha) {
       mobileControls.draw(ctx);
     }
   } else if (phase === "result" && lastResult) {
-    resultUI.draw(ctx, canvas.width, canvas.height, lastResult.success, lastResult.lootValue, lastResult.kills, lastResult.survivedTime, lastResult.kept, lastResult.lost);
+    resultUI.draw(ctx, canvas.width, canvas.height, lastResult.success, lastResult.lootValue, lastResult.kills, lastResult.survivedTime, lastResult.kept, lastResult.lost, input.mouseX, input.mouseY);
   }
   ctx.fillStyle = bagOpen ? "#fbbf24" : "#444";
   ctx.font = "11px monospace";

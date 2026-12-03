@@ -347,7 +347,9 @@ export class PrepareUI {
 }
 
 export class ResultUI {
-  draw(ctx: CanvasRenderingContext2D, W: number, H: number, success: boolean, lootValue: number, kills: number, survivedTime: number, keptItems: { itemId: string; qty: number }[], lostItems: { itemId: string; qty: number }[]) {
+  private backBtn = { x: 0, y: 0, w: 0, h: 0 };
+
+  draw(ctx: CanvasRenderingContext2D, W: number, H: number, success: boolean, lootValue: number, kills: number, survivedTime: number, keptItems: { itemId: string; qty: number }[], lostItems: { itemId: string; qty: number }[], mx = 0, my = 0) {
     ctx.fillStyle = 'rgba(0,0,0,0.9)';
     ctx.fillRect(0, 0, W, H);
 
@@ -389,10 +391,35 @@ export class ResultUI {
       }
     }
 
-    ctx.fillStyle = '#fbbf24';
-    ctx.font = 'bold 22px monospace';
+    const btnW = 240, btnH = 54;
+    const btnX = W / 2 - btnW / 2;
+    const btnY = H - btnH - 40;
+    this.backBtn = { x: btnX, y: btnY, w: btnW, h: btnH };
+    const hover = mx >= btnX && mx <= btnX + btnW && my >= btnY && my <= btnY + btnH;
+
+    ctx.fillStyle = hover ? '#fbbf24' : '#1f2937';
+    ctx.fillRect(btnX, btnY, btnW, btnH);
+    ctx.strokeStyle = hover ? '#fde047' : '#4b5563';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(btnX + 0.5, btnY + 0.5, btnW - 1, btnH - 1);
+    ctx.fillStyle = hover ? '#0a0a0a' : '#fbbf24';
+    ctx.font = 'bold 20px monospace';
     ctx.textAlign = 'center';
-    ctx.fillText('按 [ENTER] 返回准备界面', W / 2, H - 80);
+    ctx.textBaseline = 'middle';
+    ctx.fillText('← 返回主菜单', btnX + btnW / 2, btnY + btnH / 2);
+
+    ctx.fillStyle = '#6b7280';
+    ctx.font = '12px monospace';
+    ctx.textBaseline = 'top';
+    ctx.fillText('(或按 [ENTER])', W / 2, btnY + btnH + 8);
+  }
+
+  handleClick(mx: number, my: number): 'menu' | null {
+    if (mx >= this.backBtn.x && mx <= this.backBtn.x + this.backBtn.w
+      && my >= this.backBtn.y && my <= this.backBtn.y + this.backBtn.h) {
+      return 'menu';
+    }
+    return null;
   }
 }
 
@@ -409,6 +436,7 @@ export class InventoryPanel {
   actions: InventoryActions | null = null;
   private cellSize = 64;
   private padding = 8;
+  private closeBtn = { x: 0, y: 0, w: 0, h: 0 };
 
   draw(ctx: CanvasRenderingContext2D, W: number, H: number, world: World, mouseX: number, mouseY: number, actions: InventoryActions) {
     this.actions = actions;
@@ -449,7 +477,22 @@ export class InventoryPanel {
     ctx.fillStyle = '#fbbf24';
     ctx.font = 'bold 22px monospace';
     ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-    ctx.fillText('背包 · 按 [TAB] 关闭', W / 2, by + 14);
+    ctx.fillText('背包', W / 2, by + 14);
+
+    const closeSize = 40;
+    this.closeBtn = { x: bx + bw - closeSize - 14, y: by + 12, w: closeSize, h: closeSize };
+    const closeHover = mouseX >= this.closeBtn.x && mouseX <= this.closeBtn.x + this.closeBtn.w
+      && mouseY >= this.closeBtn.y && mouseY <= this.closeBtn.y + this.closeBtn.h;
+    ctx.fillStyle = closeHover ? '#ef4444' : '#374151';
+    ctx.fillRect(this.closeBtn.x, this.closeBtn.y, this.closeBtn.w, this.closeBtn.h);
+    ctx.strokeStyle = closeHover ? '#fde047' : '#6b7280';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(this.closeBtn.x + 0.5, this.closeBtn.y + 0.5, this.closeBtn.w - 1, this.closeBtn.h - 1);
+    ctx.fillStyle = closeHover ? '#ffffff' : '#e5e7eb';
+    ctx.font = 'bold 24px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('✕', this.closeBtn.x + this.closeBtn.w / 2, this.closeBtn.y + this.closeBtn.h / 2);
 
     this.drawEquipped(ctx, bx + 20, by + 60, p, wdef, inv);
     const gridX = bx + 20 + equipPanelW + 20;
@@ -649,11 +692,15 @@ export class InventoryPanel {
     }
   }
 
-  handleClick(world: World, mx: number, my: number): boolean {
+  handleClick(world: World, mx: number, my: number): 'close' | 'item' | null {
+    if (mx >= this.closeBtn.x && mx <= this.closeBtn.x + this.closeBtn.w
+      && my >= this.closeBtn.y && my <= this.closeBtn.y + this.closeBtn.h) {
+      return 'close';
+    }
     const inv = world.playerInventory;
     const cell = this.cellSize;
     const { x: gx, y: gy } = this.gridRect;
-    if (gx === 0 && gy === 0) return false;
+    if (gx === 0 && gy === 0) return null;
 
     for (const e of inv.entries) {
       const def = ALL_ITEMS[e.itemId];
@@ -665,17 +712,17 @@ export class InventoryPanel {
       if (mx >= ex && mx <= ex + ew && my >= ey && my <= ey + eh) {
         if (def.kind === 'weapon' && this.actions) {
           this.actions.onSwitchWeapon(e.itemId);
-          return true;
+          return 'item';
         } else if (def.kind === 'armor' && this.actions) {
           this.actions.onSwitchArmor(e.itemId);
-          return true;
+          return 'item';
         } else if (def.kind === 'medkit' && this.actions) {
           this.actions.onUseMedkit();
-          return true;
+          return 'item';
         }
       }
     }
-    return false;
+    return null;
   }
 }
 
