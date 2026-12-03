@@ -16,6 +16,9 @@ export class Input {
   private justReleasedSet = new Set<string>();
 
   private aimingTouchId: number | null = null;
+  private touchStartX = 0;
+  private touchStartY = 0;
+  private touchStartTime = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.isTouchDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
@@ -75,6 +78,9 @@ export class Input {
         this.mouseX = tx;
         this.mouseY = ty;
         this.aimingTouchId = t.identifier;
+        this.touchStartX = tx;
+        this.touchStartY = ty;
+        this.touchStartTime = performance.now();
       }
     }
   }
@@ -99,6 +105,11 @@ export class Input {
     if (this.aimingTouchId !== null) {
       const stillThere = Array.from(e.touches).some(t => t.identifier === this.aimingTouchId);
       if (!stillThere) {
+        const dt = performance.now() - this.touchStartTime;
+        const dist = Math.hypot(this.mouseX - this.touchStartX, this.mouseY - this.touchStartY);
+        if (dt < 300 && dist < 15) {
+          this.mouseJustPressed = true;
+        }
         this.aimingTouchId = null;
       }
     }

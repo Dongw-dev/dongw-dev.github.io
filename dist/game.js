@@ -77,6 +77,9 @@ var Input = class {
     this.justPressedSet = /* @__PURE__ */ new Set();
     this.justReleasedSet = /* @__PURE__ */ new Set();
     this.aimingTouchId = null;
+    this.touchStartX = 0;
+    this.touchStartY = 0;
+    this.touchStartTime = 0;
     this.isTouchDevice = "ontouchstart" in window || navigator.maxTouchPoints > 0;
     window.addEventListener("keydown", (e) => {
       const k = e.key.toLowerCase();
@@ -130,6 +133,9 @@ var Input = class {
         this.mouseX = tx;
         this.mouseY = ty;
         this.aimingTouchId = t.identifier;
+        this.touchStartX = tx;
+        this.touchStartY = ty;
+        this.touchStartTime = performance.now();
       }
     }
   }
@@ -152,6 +158,11 @@ var Input = class {
     if (this.aimingTouchId !== null) {
       const stillThere = Array.from(e.touches).some((t) => t.identifier === this.aimingTouchId);
       if (!stillThere) {
+        const dt = performance.now() - this.touchStartTime;
+        const dist = Math.hypot(this.mouseX - this.touchStartX, this.mouseY - this.touchStartY);
+        if (dt < 300 && dist < 15) {
+          this.mouseJustPressed = true;
+        }
         this.aimingTouchId = null;
       }
     }
