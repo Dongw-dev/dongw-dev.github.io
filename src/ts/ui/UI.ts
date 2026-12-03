@@ -2,7 +2,7 @@ import { World } from '../entities/World';
 import { WEAPONS, ALL_ITEMS, AMMOS, ARMORS, MEDKITS, RARITY_COLORS } from '../data/index';
 import { LoadoutData, PlayerData, Inventory, InventoryItem } from '../entities/PlayerData';
 import { Audio } from '../core/Audio';
-import { WarehouseData, loadWarehouse, saveWarehouse } from '../core/Storage';
+import { WarehouseData, loadWarehouse, saveWarehouse, hasExistingSave, resetAllProgress } from '../core/Storage';
 
 function bar(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, pct: number, color: string, label?: string) {
   ctx.fillStyle = '#000';
@@ -91,6 +91,9 @@ export class HUD {
 
 export class PrepareUI {
   private warehouse: WarehouseData;
+  private itemRows: { itemId: string; x: number; y: number; w: number; h: number }[] = [];
+  private enterBtn = { x: 0, y: 0, w: 0, h: 0, hover: false };
+  private menuBtn = { x: 0, y: 0, w: 0, h: 0, hover: false };
 
   constructor(private audio: Audio) {
     this.warehouse = loadWarehouse();
@@ -98,109 +101,201 @@ export class PrepareUI {
 
   getWarehouse() { return this.warehouse; }
 
-  draw(ctx: CanvasRenderingContext2D, W: number, H: number, loadout: LoadoutData) {
-    ctx.fillStyle = '#0f1115';
+  draw(ctx: CanvasRenderingContext2D, W: number, H: number, loadout: LoadoutData, mx = 0, my = 0) {
+    this.itemRows = [];
+
+    const smallScreen = W < 960 || H < 600;
+    const grad = smallScreen ? '#0f1115' : '#0f1115';
+    ctx.fillStyle = grad;
     ctx.fillRect(0, 0, W, H);
 
     ctx.fillStyle = '#fbbf24';
-    ctx.font = 'bold 36px monospace';
+    ctx.font = smallScreen ? 'bold 26px monospace' : 'bold 36px monospace';
     ctx.textAlign = 'center';
-    ctx.fillText('准备配装 · 仓库', W / 2, 60);
+    ctx.textBaseline = 'top';
+    ctx.fillText('准备配装 · 仓库', W / 2, smallScreen ? 30 : 60);
 
     ctx.fillStyle = '#9ca3af';
-    ctx.font = '14px monospace';
-    ctx.fillText(`按 [数字键] 选装备  |  按 [ENTER] 突入  |  当前资金 ¥${this.warehouse.cash}`, W / 2, 90);
+    ctx.font = smallScreen ? '11px monospace' : '14px monospace';
+    if (smallScreen) {
+      ctx.fillText(`点击仓库物品选装备  |  点击右下按钮突入  |  ¥${this.warehouse.cash}`, W / 2, 60);
+    } else {
+      ctx.fillText(`按 [数字键] 选装备  |  按 [ENTER] 突入  |  当前资金 ¥${this.warehouse.cash}`, W / 2, 90);
+    }
+
+    const colW = smallScreen ? Math.min(W - 32, 320) : 420;
+    const colX = smallScreen ? 16 : 40;
+    const col2X = W - colW - (smallScreen ? 16 : 40);
+    const startY = smallScreen ? 90 : 140;
+    const rowH = smallScreen ? 28 : 32;
 
     ctx.textAlign = 'left';
     ctx.fillStyle = '#e5e7eb';
-    ctx.font = 'bold 18px monospace';
-    ctx.fillText('仓库物品', 40, 140);
-    ctx.font = '14px monospace';
+    ctx.font = smallScreen ? 'bold 15px monospace' : 'bold 18px monospace';
+    ctx.fillText('仓库物品', colX, startY);
+    ctx.font = smallScreen ? '12px monospace' : '14px monospace';
 
-    let y = 170;
+    let y = startY + 24;
     let idx = 1;
+    const rowY0 = y;
     for (const item of this.warehouse.items) {
       const def = ALL_ITEMS[item.itemId];
       if (!def) continue;
+      const rowH2 = smallScreen ? 26 : 26;
       ctx.fillStyle = '#222';
-      ctx.fillRect(40, y - 16, 420, 26);
+      ctx.fillRect(colX, y - 16, colW, rowH2);
+
+      const hoverRow = mx >= colX && mx <= colX + colW && my >= y - 16 && my <= y + 10;
+      if (hoverRow) {
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.15)';
+        ctx.fillRect(colX, y - 16, colW, rowH2);
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(colX + 0.5, y - 15.5, colW - 1, rowH2 - 1);
+      }
+
       ctx.fillStyle = def.rarity === 'legendary' ? '#f59e0b' : def.rarity === 'epic' ? '#a855f7' : def.rarity === 'rare' ? '#3b82f6' : '#9ca3af';
-      ctx.font = '13px monospace';
-      ctx.fillText(`[${idx}] ${def.icon} ${def.name} × ${item.qty}`, 50, y + 3);
+      ctx.font = smallScreen ? '12px monospace' : '13px monospace';
+      ctx.fillText(`[${idx}] ${def.icon} ${def.name} × ${item.qty}`, colX + 10, y + 3);
       ctx.fillStyle = '#9ca3af';
-      ctx.fillText(`¥${def.value}`, 360, y + 3);
-      y += 32;
+      ctx.textAlign = 'right';
+      ctx.fillText(`¥${def.value}`, colX + colW - 8, y + 3);
+      ctx.textAlign = 'left';
+
+      this.itemRows.push({ itemId: item.itemId, x: colX, y: y - 16, w: colW, h: rowH2 });
+      y += rowH;
       idx++;
     }
 
     ctx.fillStyle = '#e5e7eb';
-    ctx.font = 'bold 18px monospace';
-    ctx.fillText('当前配装', W - 420, 140);
-    ctx.font = '14px monospace';
+    ctx.font = smallScreen ? 'bold 15px monospace' : 'bold 18px monospace';
+    ctx.fillText('当前配装', col2X, startY);
+    ctx.font = smallScreen ? '12px monospace' : '14px monospace';
 
     const wdef = WEAPONS[loadout.weaponId];
+    const loadRowH = smallScreen ? 28 : 30;
+    let ly = startY + 24;
     ctx.fillStyle = '#222';
-    ctx.fillRect(W - 420, 160, 380, 30);
+    ctx.fillRect(col2X, ly, colW, loadRowH);
     ctx.fillStyle = '#fde047';
-    ctx.fillText(`武器: ${wdef.name}  弹匣 ${wdef.magSize}  备弹 ${loadout.ammo[wdef.ammoType] ?? 0}`, W - 410, 180);
+    ctx.fillText(`武器: ${wdef.name}  弹匣 ${wdef.magSize}  备弹 ${loadout.ammo[wdef.ammoType] ?? 0}`, col2X + 8, ly + 19);
+    ly += loadRowH + 4;
 
-    let aY = 210;
     if (loadout.armorIds.length > 0) {
       for (const aid of loadout.armorIds) {
         const def = ALL_ITEMS[aid];
         if (!def) continue;
         ctx.fillStyle = '#222';
-        ctx.fillRect(W - 420, aY - 12, 380, 26);
+        ctx.fillRect(col2X, ly, colW, loadRowH);
         ctx.fillStyle = '#60a5fa';
-        ctx.fillText(`护甲: ${def.name}`, W - 410, aY + 4);
-        aY += 30;
+        ctx.fillText(`护甲: ${def.name}`, col2X + 8, ly + 19);
+        ly += loadRowH + 4;
       }
     } else {
       ctx.fillStyle = '#6b7280';
-      ctx.fillText('护甲: 无', W - 410, aY);
-      aY += 30;
+      ctx.fillText('护甲: 无', col2X + 8, ly + 19);
+      ly += loadRowH + 4;
     }
 
     if (loadout.medkitIds.length > 0) {
       ctx.fillStyle = '#222';
-      ctx.fillRect(W - 420, aY - 12, 380, 26);
+      ctx.fillRect(col2X, ly, colW, loadRowH);
       ctx.fillStyle = '#f87171';
-      ctx.fillText(`医疗: ${loadout.medkitIds.map(id => ALL_ITEMS[id]?.name).join(', ')}`, W - 410, aY + 4);
-      aY += 30;
+      ctx.fillText(`医疗: ${loadout.medkitIds.map(id => ALL_ITEMS[id]?.name).join(', ')}`, col2X + 8, ly + 19);
+      ly += loadRowH + 4;
+    }
+
+    const btnW = smallScreen ? Math.min(220, colW) : 200;
+    const btnH = smallScreen ? 50 : 54;
+    const btnX = col2X;
+    const btnY = Math.min(H - btnH - 20, ly + 24);
+    this.enterBtn = { x: btnX, y: btnY, w: btnW, h: btnH, hover: mx >= btnX && mx <= btnX + btnW && my >= btnY && my <= btnY + btnH };
+
+    ctx.fillStyle = this.enterBtn.hover ? '#fbbf24' : '#22c55e';
+    ctx.fillRect(btnX, btnY, btnW, btnH);
+    ctx.strokeStyle = this.enterBtn.hover ? '#fde047' : '#4ade80';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(btnX + 0.5, btnY + 0.5, btnW - 1, btnH - 1);
+    ctx.fillStyle = this.enterBtn.hover ? '#0a0a0a' : '#ffffff';
+    ctx.font = `bold ${smallScreen ? 18 : 20}px monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('▶ 突入战场', btnX + btnW / 2, btnY + btnH / 2);
+
+    if (smallScreen) {
+      const mbW = 100, mbH = 38;
+      const mbX = colX;
+      const mbY = H - mbH - 16;
+      this.menuBtn = { x: mbX, y: mbY, w: mbW, h: mbH, hover: mx >= mbX && mx <= mbX + mbW && my >= mbY && my <= mbY + mbH };
+      ctx.fillStyle = this.menuBtn.hover ? '#6b7280' : '#374151';
+      ctx.fillRect(mbX, mbY, mbW, mbH);
+      ctx.strokeStyle = '#6b7280';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(mbX + 0.5, mbY + 0.5, mbW - 1, mbH - 1);
+      ctx.fillStyle = '#e5e7eb';
+      ctx.font = 'bold 14px monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('← 主菜单', mbX + mbW / 2, mbY + mbH / 2);
     }
 
     ctx.fillStyle = '#374151';
     ctx.font = '12px monospace';
-    ctx.fillText('提示: 仓库中必须有对应物品才能选装。安全箱物品局局保留。', 40, H - 30);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText('提示: 武器只能选一把，护甲可叠加，医疗包多选。', colX, H - 6);
   }
 
-  selectLoadout(loadout: LoadoutData, key: string): LoadoutData {
-    const num = parseInt(key, 10);
-    if (isNaN(num) || num < 1) return loadout;
-    let idx = 0;
-    for (const item of this.warehouse.items) {
-      const def = ALL_ITEMS[item.itemId];
-      if (!def) continue;
-      idx++;
-      if (idx === num) {
-        if (def.kind === 'weapon') {
-          loadout.weaponId = item.itemId;
-        } else if (def.kind === 'armor') {
-          if (!loadout.armorIds.includes(item.itemId)) {
-            loadout.armorIds.push(item.itemId);
-          } else {
-            loadout.armorIds = loadout.armorIds.filter(x => x !== item.itemId);
-          }
-        } else if (def.kind === 'ammo') {
-          const need = 30;
-          loadout.ammo[def.ammoType] = (loadout.ammo[def.ammoType] || 0) + need;
-        } else if (def.kind === 'medkit') {
-          loadout.medkitIds.push(item.itemId);
-        }
-        this.audio.pickup();
-        break;
+  handleClick(loadout: LoadoutData, mx: number, my: number): 'enter' | 'menu' | null {
+    if (this.enterBtn.hover && mx >= this.enterBtn.x && mx <= this.enterBtn.x + this.enterBtn.w
+        && my >= this.enterBtn.y && my <= this.enterBtn.y + this.enterBtn.h) {
+      return 'enter';
+    }
+    if (this.menuBtn.w > 0 && mx >= this.menuBtn.x && mx <= this.menuBtn.x + this.menuBtn.w
+        && my >= this.menuBtn.y && my <= this.menuBtn.y + this.menuBtn.h) {
+      return 'menu';
+    }
+    for (const row of this.itemRows) {
+      if (mx >= row.x && mx <= row.x + row.w && my >= row.y && my <= row.y + row.h) {
+        this.selectLoadout(loadout, row.itemId);
+        return null;
       }
     }
+    return null;
+  }
+
+  selectLoadout(loadout: LoadoutData, keyOrId: string): LoadoutData {
+    const num = parseInt(keyOrId, 10);
+    let itemId: string | null = null;
+    if (!isNaN(num) && num >= 1) {
+      let idx = 0;
+      for (const item of this.warehouse.items) {
+        const def = ALL_ITEMS[item.itemId];
+        if (!def) continue;
+        idx++;
+        if (idx === num) { itemId = item.itemId; break; }
+      }
+    } else if (ALL_ITEMS[keyOrId]) {
+      itemId = keyOrId;
+    }
+    if (!itemId) return loadout;
+    const def = ALL_ITEMS[itemId];
+    if (!def) return loadout;
+    if (def.kind === 'weapon') {
+      loadout.weaponId = itemId;
+    } else if (def.kind === 'armor') {
+      if (!loadout.armorIds.includes(itemId)) {
+        loadout.armorIds.push(itemId);
+      } else {
+        loadout.armorIds = loadout.armorIds.filter(x => x !== itemId);
+      }
+    } else if (def.kind === 'ammo') {
+      const need = 30;
+      loadout.ammo[def.ammoType] = (loadout.ammo[def.ammoType] || 0) + need;
+    } else if (def.kind === 'medkit') {
+      loadout.medkitIds.push(itemId);
+    }
+    this.audio.pickup();
     return loadout;
   }
 
@@ -581,5 +676,198 @@ export class InventoryPanel {
       }
     }
     return false;
+  }
+}
+
+interface MenuAction {
+  label: string;
+  hint?: string;
+  enabled: boolean;
+  hoverColor: string;
+  hover: boolean;
+}
+
+export class MainMenu {
+  private buttons: { label: string; key: string; enabled: boolean; x: number; y: number; w: number; h: number; hover: boolean }[] = [];
+  private showResetConfirm = false;
+  private confirmButtons: { label: string; key: string; x: number; y: number; w: number; h: number; hover: boolean }[] = [];
+  private animTime = 0;
+
+  constructor(private audio: Audio) {}
+
+  draw(ctx: CanvasRenderingContext2D, W: number, H: number, mx: number, my: number) {
+    this.animTime += 1 / 60;
+    this.updateButtons(W, H, mx, my);
+
+    const grad = ctx.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, Math.max(W, H) * 0.7);
+    grad.addColorStop(0, '#1a1d24');
+    grad.addColorStop(1, '#0a0a0a');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    const t = this.animTime;
+    ctx.save();
+    ctx.globalAlpha = 0.15;
+    for (let i = 0; i < 40; i++) {
+      const px = ((i * 137.5 + t * 20) % W);
+      const py = ((i * 73.3 + t * 15) % H);
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillRect(px, py, 2, 2);
+    }
+    ctx.restore();
+
+    ctx.fillStyle = '#fbbf24';
+    ctx.font = 'bold 56px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('搜 · 打 · 撤', W / 2, H * 0.28);
+
+    ctx.fillStyle = '#e5e7eb';
+    ctx.font = '16px monospace';
+    ctx.fillText('Top-Down 战术撤离 Demo', W / 2, H * 0.28 + 46);
+
+    ctx.fillStyle = '#6b7280';
+    ctx.font = '12px monospace';
+    ctx.fillText('在危险区域搜刮物资  ·  击退敌人  ·  携带战利品撤离', W / 2, H * 0.28 + 72);
+
+    for (const b of this.buttons) {
+      if (!b.enabled) {
+        ctx.globalAlpha = 0.4;
+      }
+      ctx.fillStyle = b.hover && b.enabled ? '#fbbf24' : '#1f2937';
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      ctx.strokeStyle = b.hover && b.enabled ? '#fde047' : '#374151';
+      ctx.lineWidth = b.hover && b.enabled ? 2 : 1;
+      ctx.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
+
+      ctx.fillStyle = b.hover && b.enabled ? '#0a0a0a' : (b.enabled ? '#e5e7eb' : '#4b5563');
+      ctx.font = 'bold 18px monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2 - 8);
+
+      if (b.enabled) {
+        ctx.fillStyle = b.hover ? '#1f2937' : '#6b7280';
+        ctx.font = '11px monospace';
+        const hint = b.key === 'start' ? '开启新一局行动'
+          : b.key === 'continue' ? '继续上次的仓库进度'
+          : '清除所有数据重新开始';
+        ctx.fillText(hint, b.x + b.w / 2, b.y + b.h / 2 + 14);
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    ctx.fillStyle = '#4b5563';
+    ctx.font = '11px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText('WASD 移动 · 鼠标瞄准射击 · F 搜刮 · TAB 背包 · R 换弹', W / 2, H - 16);
+
+    if (this.showResetConfirm) {
+      ctx.fillStyle = 'rgba(0,0,0,0.85)';
+      ctx.fillRect(0, 0, W, H);
+
+      const boxW = Math.min(420, W - 40);
+      const boxH = 220;
+      const bx = (W - boxW) / 2;
+      const by = (H - boxH) / 2;
+      ctx.fillStyle = '#1a1d24';
+      ctx.fillRect(bx, by, boxW, boxH);
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(bx + 1, by + 1, boxW - 2, boxH - 2);
+
+      ctx.fillStyle = '#ef4444';
+      ctx.font = 'bold 22px monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText('确认重置所有存档？', W / 2, by + 36);
+
+      ctx.fillStyle = '#9ca3af';
+      ctx.font = '13px monospace';
+      ctx.fillText('仓库物品、资金、配装都将被清除，', W / 2, by + 78);
+      ctx.fillText('恢复到初始状态。此操作无法撤销。', W / 2, by + 100);
+
+      for (const b of this.confirmButtons) {
+        ctx.fillStyle = b.hover ? (b.key === 'yes' ? '#ef4444' : '#6b7280') : '#1f2937';
+        ctx.fillRect(b.x, b.y, b.w, b.h);
+        ctx.strokeStyle = b.hover ? '#fde047' : '#374151';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
+        ctx.fillStyle = b.hover ? '#ffffff' : '#e5e7eb';
+        ctx.font = 'bold 15px monospace';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2);
+      }
+    }
+  }
+
+  private updateButtons(W: number, H: number, mx: number, my: number) {
+    const hasSave = hasExistingSave();
+    const bw = Math.min(280, W * 0.6);
+    const bh = 72;
+    const gap = 18;
+    const totalH = bh * 3 + gap * 2;
+    const startY = H * 0.42;
+    const bx = (W - bw) / 2;
+
+    this.buttons = [
+      { label: '▶  开始游戏', key: 'start', enabled: true, x: bx, y: startY, w: bw, h: bh, hover: false },
+      { label: '↻  继续游戏', key: 'continue', enabled: hasSave, x: bx, y: startY + bh + gap, w: bw, h: bh, hover: false },
+      { label: '✕  重置存档', key: 'reset', enabled: hasSave, x: bx, y: startY + (bh + gap) * 2, w: bw, h: bh, hover: false },
+    ];
+
+    for (const b of this.buttons) {
+      b.hover = b.enabled && mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h;
+    }
+
+    if (this.showResetConfirm) {
+      const boxW = Math.min(420, W - 40);
+      const boxH = 220;
+      const bx = (W - boxW) / 2;
+      const by = (H - boxH) / 2;
+      const btnW = 150, btnH = 44;
+      const btnY = by + boxH - 70;
+      this.confirmButtons = [
+        { label: '确认重置', key: 'yes', x: bx + boxW / 2 - btnW - 10, y: btnY, w: btnW, h: btnH, hover: false },
+        { label: '取消', key: 'no', x: bx + boxW / 2 + 10, y: btnY, w: btnW, h: btnH, hover: false },
+      ];
+      for (const b of this.confirmButtons) {
+        b.hover = mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h;
+      }
+    }
+  }
+
+  handleClick(mx: number, my: number): string | null {
+    if (this.showResetConfirm) {
+      for (const b of this.confirmButtons) {
+        if (mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h) {
+          if (b.key === 'yes') {
+            resetAllProgress();
+            this.showResetConfirm = false;
+            this.audio.pickup();
+            return 'start';
+          } else {
+            this.showResetConfirm = false;
+            this.audio.empty();
+            return null;
+          }
+        }
+      }
+      return null;
+    }
+
+    for (const b of this.buttons) {
+      if (!b.enabled) continue;
+      if (mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h) {
+        if (b.key === 'reset') {
+          this.showResetConfirm = true;
+          return null;
+        }
+        this.audio.pickup();
+        return b.key;
+      }
+    }
+    return null;
   }
 }

@@ -21,6 +21,23 @@ export interface WarehouseData {
 }
 
 const KEY = 'tarkov-lite-v1';
+const FIRST_RUN_KEY = 'tarkov-lite-first-run';
+
+export function hasExistingSave(): boolean {
+  try {
+    return localStorage.getItem(KEY) !== null;
+  } catch { return false; }
+}
+
+export function hasPlayedBefore(): boolean {
+  try {
+    return localStorage.getItem(FIRST_RUN_KEY) !== null;
+  } catch { return false; }
+}
+
+export function markPlayed(): void {
+  try { localStorage.setItem(FIRST_RUN_KEY, '1'); } catch { /* ignore */ }
+}
 
 const DEFAULT_LOADOUT: SafeLoadout = {
   weaponId: 'pistol',
@@ -57,4 +74,9 @@ export function saveWarehouse(data: WarehouseData) {
 
 export function resetWarehouse() {
   localStorage.removeItem(KEY);
+}
+
+export function resetAllProgress() {
+  localStorage.removeItem(KEY);
+  localStorage.removeItem(FIRST_RUN_KEY);
 }

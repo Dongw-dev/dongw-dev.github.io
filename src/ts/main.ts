@@ -3,13 +3,14 @@ import { Input } from './core/Input';
 import { Audio } from './core/Audio';
 import { World } from './entities/World';
 import { Renderer } from './render/Renderer';
-import { HUD, PrepareUI, ResultUI, InventoryPanel } from './ui/UI';
+import { HUD, PrepareUI, ResultUI, InventoryPanel, MainMenu } from './ui/UI';
 import { MobileControls } from './ui/MobileControls';
 import { WEAPONS, ALL_ITEMS } from './data/index';
 import { LoadoutData } from './entities/PlayerData';
 import { lineOfSight } from './ai/vision';
+import { loadWarehouse, markPlayed, resetWarehouse } from './core/Storage';
 
-type Phase = 'prepare' | 'infiltrate' | 'result';
+type Phase = 'menu' | 'prepare' | 'infiltrate' | 'result';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
@@ -29,10 +30,11 @@ audio.resume();
 const input = new Input(canvas);
 const mobileControls = input.isTouchDevice ? new MobileControls(canvas, input) : null;
 
-let phase: Phase = 'prepare';
+let phase: Phase = 'menu';
 let world: World | null = null;
 const renderer = new Renderer(ctx, canvas);
 const hud = new HUD();
+const mainMenu = new MainMenu(audio);
 const prepareUI = new PrepareUI(audio);
 const resultUI = new ResultUI();
 const inventoryPanel = new InventoryPanel();
@@ -52,6 +54,35 @@ let interactHoldTime = 0;
 let interactingContainer: any = null;
 
 let lastResult: { success: boolean; lootValue: number; kills: number; survivedTime: number; kept: { itemId: string; qty: number }[]; lost: { itemId: string; qty: number }[] } | null = null;
+
+function enterPrepare(newRun: boolean) {
+  phase = 'prepare';
+  bagOpen = false;
+  world = null;
+
+  const warehouse = loadWarehouse();
+  const wId = warehouse.items.find(i => {
+    const d: any = ALL_ITEMS[i.itemId];
+    return d && d.kind === 'weapon';
+  })?.itemId ?? 'pistol';
+  const armIds = warehouse.items.filter(i => {
+    const d: any = ALL_ITEMS[i.itemId];
+    return d && d.kind === 'armor';
+  }).map(i => i.itemId);
+  const meds = warehouse.items.filter(i => {
+    const d: any = ALL_ITEMS[i.itemId];
+    return d && d.kind === 'medkit';
+  }).map(i => i.itemId);
+
+  currentLoadout = {
+    weaponId: wId,
+    armorIds: armIds.slice(0, 2),
+    ammo: {},
+    medkitIds: meds.slice(0, 2),
+  };
+
+  markPlayed();
+}
 
 function startSession() {
   world = new World(audio, loop);
@@ -120,7 +151,15 @@ function update(dt: number) {
     if (vx > 0.3) input.pressVirtualKey('d'); else input.releaseVirtualKey('d');
   }
 
-  if (phase === 'prepare') {
+  if (phase === 'menu') {
+    if (mobileControls) mobileControls.setVisible(false);
+    if (input.mouseJustPressed) {
+      const action = mainMenu.handleClick(input.mouseX, input.mouseY);
+      if (action === 'start' || action === 'continue') {
+        enterPrepare(action === 'start');
+      }
+    }
+  } else if (phase === 'prepare') {
     if (mobileControls) mobileControls.setVisible(false);
     for (let i = 1; i <= 9; i++) {
       if (input.wasPressed(String(i))) {
@@ -129,6 +168,11 @@ function update(dt: number) {
     }
     if (input.wasPressed('enter')) {
       startSession();
+    }
+    if (input.mouseJustPressed) {
+      const action = prepareUI.handleClick(currentLoadout, input.mouseX, input.mouseY);
+      if (action === 'enter') startSession();
+      else if (action === 'menu') { phase = 'menu'; world = null; }
     }
   } else if (phase === 'infiltrate' && world) {
     if (input.wasPressed('tab') || input.wasPressed('escape')) {
@@ -189,7 +233,7 @@ function update(dt: number) {
     interactingContainer = container;
   } else if (phase === 'result') {
     if (input.wasPressed('enter')) {
-      phase = 'prepare';
+      phase = 'menu';
       world = null;
     }
   }
@@ -201,8 +245,10 @@ function render(alpha: number) {
   ctx.fillStyle = '#0a0a0a';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  if (phase === 'prepare') {
-    prepareUI.draw(ctx, canvas.width, canvas.height, currentLoadout);
+  if (phase === 'menu') {
+    mainMenu.draw(ctx, canvas.width, canvas.height, input.mouseX, input.mouseY);
+  } else if (phase === 'prepare') {
+    prepareUI.draw(ctx, canvas.width, canvas.height, currentLoadout, input.mouseX, input.mouseY);
   } else if (phase === 'infiltrate' && world) {
     renderer.draw(world);
 

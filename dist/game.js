@@ -2175,6 +2175,20 @@ var Renderer = class {
 
 // src/ts/core/Storage.ts
 var KEY = "tarkov-lite-v1";
+var FIRST_RUN_KEY = "tarkov-lite-first-run";
+function hasExistingSave() {
+  try {
+    return localStorage.getItem(KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+function markPlayed() {
+  try {
+    localStorage.setItem(FIRST_RUN_KEY, "1");
+  } catch {
+  }
+}
 var DEFAULT_LOADOUT = {
   weaponId: "pistol",
   armorIds: [],
@@ -2208,6 +2222,10 @@ function saveWarehouse(data) {
     localStorage.setItem(KEY, JSON.stringify(data));
   } catch {
   }
+}
+function resetAllProgress() {
+  localStorage.removeItem(KEY);
+  localStorage.removeItem(FIRST_RUN_KEY);
 }
 
 // src/ts/ui/UI.ts
@@ -2291,104 +2309,191 @@ var HUD = class {
 var PrepareUI = class {
   constructor(audio2) {
     this.audio = audio2;
+    this.itemRows = [];
+    this.enterBtn = { x: 0, y: 0, w: 0, h: 0, hover: false };
+    this.menuBtn = { x: 0, y: 0, w: 0, h: 0, hover: false };
     this.warehouse = loadWarehouse();
   }
   getWarehouse() {
     return this.warehouse;
   }
-  draw(ctx2, W, H, loadout) {
-    ctx2.fillStyle = "#0f1115";
+  draw(ctx2, W, H, loadout, mx = 0, my = 0) {
+    this.itemRows = [];
+    const smallScreen = W < 960 || H < 600;
+    const grad = smallScreen ? "#0f1115" : "#0f1115";
+    ctx2.fillStyle = grad;
     ctx2.fillRect(0, 0, W, H);
     ctx2.fillStyle = "#fbbf24";
-    ctx2.font = "bold 36px monospace";
+    ctx2.font = smallScreen ? "bold 26px monospace" : "bold 36px monospace";
     ctx2.textAlign = "center";
-    ctx2.fillText("\u51C6\u5907\u914D\u88C5 \xB7 \u4ED3\u5E93", W / 2, 60);
+    ctx2.textBaseline = "top";
+    ctx2.fillText("\u51C6\u5907\u914D\u88C5 \xB7 \u4ED3\u5E93", W / 2, smallScreen ? 30 : 60);
     ctx2.fillStyle = "#9ca3af";
-    ctx2.font = "14px monospace";
-    ctx2.fillText(`\u6309 [\u6570\u5B57\u952E] \u9009\u88C5\u5907  |  \u6309 [ENTER] \u7A81\u5165  |  \u5F53\u524D\u8D44\u91D1 \xA5${this.warehouse.cash}`, W / 2, 90);
+    ctx2.font = smallScreen ? "11px monospace" : "14px monospace";
+    if (smallScreen) {
+      ctx2.fillText(`\u70B9\u51FB\u4ED3\u5E93\u7269\u54C1\u9009\u88C5\u5907  |  \u70B9\u51FB\u53F3\u4E0B\u6309\u94AE\u7A81\u5165  |  \xA5${this.warehouse.cash}`, W / 2, 60);
+    } else {
+      ctx2.fillText(`\u6309 [\u6570\u5B57\u952E] \u9009\u88C5\u5907  |  \u6309 [ENTER] \u7A81\u5165  |  \u5F53\u524D\u8D44\u91D1 \xA5${this.warehouse.cash}`, W / 2, 90);
+    }
+    const colW = smallScreen ? Math.min(W - 32, 320) : 420;
+    const colX = smallScreen ? 16 : 40;
+    const col2X = W - colW - (smallScreen ? 16 : 40);
+    const startY = smallScreen ? 90 : 140;
+    const rowH = smallScreen ? 28 : 32;
     ctx2.textAlign = "left";
     ctx2.fillStyle = "#e5e7eb";
-    ctx2.font = "bold 18px monospace";
-    ctx2.fillText("\u4ED3\u5E93\u7269\u54C1", 40, 140);
-    ctx2.font = "14px monospace";
-    let y = 170;
+    ctx2.font = smallScreen ? "bold 15px monospace" : "bold 18px monospace";
+    ctx2.fillText("\u4ED3\u5E93\u7269\u54C1", colX, startY);
+    ctx2.font = smallScreen ? "12px monospace" : "14px monospace";
+    let y = startY + 24;
     let idx = 1;
+    const rowY0 = y;
     for (const item of this.warehouse.items) {
       const def = ALL_ITEMS[item.itemId];
       if (!def) continue;
+      const rowH2 = smallScreen ? 26 : 26;
       ctx2.fillStyle = "#222";
-      ctx2.fillRect(40, y - 16, 420, 26);
+      ctx2.fillRect(colX, y - 16, colW, rowH2);
+      const hoverRow = mx >= colX && mx <= colX + colW && my >= y - 16 && my <= y + 10;
+      if (hoverRow) {
+        ctx2.fillStyle = "rgba(251, 191, 36, 0.15)";
+        ctx2.fillRect(colX, y - 16, colW, rowH2);
+        ctx2.strokeStyle = "#fbbf24";
+        ctx2.lineWidth = 1;
+        ctx2.strokeRect(colX + 0.5, y - 15.5, colW - 1, rowH2 - 1);
+      }
       ctx2.fillStyle = def.rarity === "legendary" ? "#f59e0b" : def.rarity === "epic" ? "#a855f7" : def.rarity === "rare" ? "#3b82f6" : "#9ca3af";
-      ctx2.font = "13px monospace";
-      ctx2.fillText(`[${idx}] ${def.icon} ${def.name} \xD7 ${item.qty}`, 50, y + 3);
+      ctx2.font = smallScreen ? "12px monospace" : "13px monospace";
+      ctx2.fillText(`[${idx}] ${def.icon} ${def.name} \xD7 ${item.qty}`, colX + 10, y + 3);
       ctx2.fillStyle = "#9ca3af";
-      ctx2.fillText(`\xA5${def.value}`, 360, y + 3);
-      y += 32;
+      ctx2.textAlign = "right";
+      ctx2.fillText(`\xA5${def.value}`, colX + colW - 8, y + 3);
+      ctx2.textAlign = "left";
+      this.itemRows.push({ itemId: item.itemId, x: colX, y: y - 16, w: colW, h: rowH2 });
+      y += rowH;
       idx++;
     }
     ctx2.fillStyle = "#e5e7eb";
-    ctx2.font = "bold 18px monospace";
-    ctx2.fillText("\u5F53\u524D\u914D\u88C5", W - 420, 140);
-    ctx2.font = "14px monospace";
+    ctx2.font = smallScreen ? "bold 15px monospace" : "bold 18px monospace";
+    ctx2.fillText("\u5F53\u524D\u914D\u88C5", col2X, startY);
+    ctx2.font = smallScreen ? "12px monospace" : "14px monospace";
     const wdef = WEAPONS[loadout.weaponId];
+    const loadRowH = smallScreen ? 28 : 30;
+    let ly = startY + 24;
     ctx2.fillStyle = "#222";
-    ctx2.fillRect(W - 420, 160, 380, 30);
+    ctx2.fillRect(col2X, ly, colW, loadRowH);
     ctx2.fillStyle = "#fde047";
-    ctx2.fillText(`\u6B66\u5668: ${wdef.name}  \u5F39\u5323 ${wdef.magSize}  \u5907\u5F39 ${loadout.ammo[wdef.ammoType] ?? 0}`, W - 410, 180);
-    let aY = 210;
+    ctx2.fillText(`\u6B66\u5668: ${wdef.name}  \u5F39\u5323 ${wdef.magSize}  \u5907\u5F39 ${loadout.ammo[wdef.ammoType] ?? 0}`, col2X + 8, ly + 19);
+    ly += loadRowH + 4;
     if (loadout.armorIds.length > 0) {
       for (const aid of loadout.armorIds) {
         const def = ALL_ITEMS[aid];
         if (!def) continue;
         ctx2.fillStyle = "#222";
-        ctx2.fillRect(W - 420, aY - 12, 380, 26);
+        ctx2.fillRect(col2X, ly, colW, loadRowH);
         ctx2.fillStyle = "#60a5fa";
-        ctx2.fillText(`\u62A4\u7532: ${def.name}`, W - 410, aY + 4);
-        aY += 30;
+        ctx2.fillText(`\u62A4\u7532: ${def.name}`, col2X + 8, ly + 19);
+        ly += loadRowH + 4;
       }
     } else {
       ctx2.fillStyle = "#6b7280";
-      ctx2.fillText("\u62A4\u7532: \u65E0", W - 410, aY);
-      aY += 30;
+      ctx2.fillText("\u62A4\u7532: \u65E0", col2X + 8, ly + 19);
+      ly += loadRowH + 4;
     }
     if (loadout.medkitIds.length > 0) {
       ctx2.fillStyle = "#222";
-      ctx2.fillRect(W - 420, aY - 12, 380, 26);
+      ctx2.fillRect(col2X, ly, colW, loadRowH);
       ctx2.fillStyle = "#f87171";
-      ctx2.fillText(`\u533B\u7597: ${loadout.medkitIds.map((id) => ALL_ITEMS[id]?.name).join(", ")}`, W - 410, aY + 4);
-      aY += 30;
+      ctx2.fillText(`\u533B\u7597: ${loadout.medkitIds.map((id) => ALL_ITEMS[id]?.name).join(", ")}`, col2X + 8, ly + 19);
+      ly += loadRowH + 4;
+    }
+    const btnW = smallScreen ? Math.min(220, colW) : 200;
+    const btnH = smallScreen ? 50 : 54;
+    const btnX = col2X;
+    const btnY = Math.min(H - btnH - 20, ly + 24);
+    this.enterBtn = { x: btnX, y: btnY, w: btnW, h: btnH, hover: mx >= btnX && mx <= btnX + btnW && my >= btnY && my <= btnY + btnH };
+    ctx2.fillStyle = this.enterBtn.hover ? "#fbbf24" : "#22c55e";
+    ctx2.fillRect(btnX, btnY, btnW, btnH);
+    ctx2.strokeStyle = this.enterBtn.hover ? "#fde047" : "#4ade80";
+    ctx2.lineWidth = 2;
+    ctx2.strokeRect(btnX + 0.5, btnY + 0.5, btnW - 1, btnH - 1);
+    ctx2.fillStyle = this.enterBtn.hover ? "#0a0a0a" : "#ffffff";
+    ctx2.font = `bold ${smallScreen ? 18 : 20}px monospace`;
+    ctx2.textAlign = "center";
+    ctx2.textBaseline = "middle";
+    ctx2.fillText("\u25B6 \u7A81\u5165\u6218\u573A", btnX + btnW / 2, btnY + btnH / 2);
+    if (smallScreen) {
+      const mbW = 100, mbH = 38;
+      const mbX = colX;
+      const mbY = H - mbH - 16;
+      this.menuBtn = { x: mbX, y: mbY, w: mbW, h: mbH, hover: mx >= mbX && mx <= mbX + mbW && my >= mbY && my <= mbY + mbH };
+      ctx2.fillStyle = this.menuBtn.hover ? "#6b7280" : "#374151";
+      ctx2.fillRect(mbX, mbY, mbW, mbH);
+      ctx2.strokeStyle = "#6b7280";
+      ctx2.lineWidth = 1;
+      ctx2.strokeRect(mbX + 0.5, mbY + 0.5, mbW - 1, mbH - 1);
+      ctx2.fillStyle = "#e5e7eb";
+      ctx2.font = "bold 14px monospace";
+      ctx2.textAlign = "center";
+      ctx2.textBaseline = "middle";
+      ctx2.fillText("\u2190 \u4E3B\u83DC\u5355", mbX + mbW / 2, mbY + mbH / 2);
     }
     ctx2.fillStyle = "#374151";
     ctx2.font = "12px monospace";
-    ctx2.fillText("\u63D0\u793A: \u4ED3\u5E93\u4E2D\u5FC5\u987B\u6709\u5BF9\u5E94\u7269\u54C1\u624D\u80FD\u9009\u88C5\u3002\u5B89\u5168\u7BB1\u7269\u54C1\u5C40\u5C40\u4FDD\u7559\u3002", 40, H - 30);
+    ctx2.textAlign = "left";
+    ctx2.textBaseline = "bottom";
+    ctx2.fillText("\u63D0\u793A: \u6B66\u5668\u53EA\u80FD\u9009\u4E00\u628A\uFF0C\u62A4\u7532\u53EF\u53E0\u52A0\uFF0C\u533B\u7597\u5305\u591A\u9009\u3002", colX, H - 6);
   }
-  selectLoadout(loadout, key) {
-    const num = parseInt(key, 10);
-    if (isNaN(num) || num < 1) return loadout;
-    let idx = 0;
-    for (const item of this.warehouse.items) {
-      const def = ALL_ITEMS[item.itemId];
-      if (!def) continue;
-      idx++;
-      if (idx === num) {
-        if (def.kind === "weapon") {
-          loadout.weaponId = item.itemId;
-        } else if (def.kind === "armor") {
-          if (!loadout.armorIds.includes(item.itemId)) {
-            loadout.armorIds.push(item.itemId);
-          } else {
-            loadout.armorIds = loadout.armorIds.filter((x) => x !== item.itemId);
-          }
-        } else if (def.kind === "ammo") {
-          const need = 30;
-          loadout.ammo[def.ammoType] = (loadout.ammo[def.ammoType] || 0) + need;
-        } else if (def.kind === "medkit") {
-          loadout.medkitIds.push(item.itemId);
-        }
-        this.audio.pickup();
-        break;
+  handleClick(loadout, mx, my) {
+    if (this.enterBtn.hover && mx >= this.enterBtn.x && mx <= this.enterBtn.x + this.enterBtn.w && my >= this.enterBtn.y && my <= this.enterBtn.y + this.enterBtn.h) {
+      return "enter";
+    }
+    if (this.menuBtn.w > 0 && mx >= this.menuBtn.x && mx <= this.menuBtn.x + this.menuBtn.w && my >= this.menuBtn.y && my <= this.menuBtn.y + this.menuBtn.h) {
+      return "menu";
+    }
+    for (const row of this.itemRows) {
+      if (mx >= row.x && mx <= row.x + row.w && my >= row.y && my <= row.y + row.h) {
+        this.selectLoadout(loadout, row.itemId);
+        return null;
       }
     }
+    return null;
+  }
+  selectLoadout(loadout, keyOrId) {
+    const num = parseInt(keyOrId, 10);
+    let itemId = null;
+    if (!isNaN(num) && num >= 1) {
+      let idx = 0;
+      for (const item of this.warehouse.items) {
+        const def2 = ALL_ITEMS[item.itemId];
+        if (!def2) continue;
+        idx++;
+        if (idx === num) {
+          itemId = item.itemId;
+          break;
+        }
+      }
+    } else if (ALL_ITEMS[keyOrId]) {
+      itemId = keyOrId;
+    }
+    if (!itemId) return loadout;
+    const def = ALL_ITEMS[itemId];
+    if (!def) return loadout;
+    if (def.kind === "weapon") {
+      loadout.weaponId = itemId;
+    } else if (def.kind === "armor") {
+      if (!loadout.armorIds.includes(itemId)) {
+        loadout.armorIds.push(itemId);
+      } else {
+        loadout.armorIds = loadout.armorIds.filter((x) => x !== itemId);
+      }
+    } else if (def.kind === "ammo") {
+      const need = 30;
+      loadout.ammo[def.ammoType] = (loadout.ammo[def.ammoType] || 0) + need;
+    } else if (def.kind === "medkit") {
+      loadout.medkitIds.push(itemId);
+    }
+    this.audio.pickup();
     return loadout;
   }
   consumeForSession(loadout) {
@@ -2736,6 +2841,168 @@ var InventoryPanel = class {
     return false;
   }
 };
+var MainMenu = class {
+  constructor(audio2) {
+    this.audio = audio2;
+    this.buttons = [];
+    this.showResetConfirm = false;
+    this.confirmButtons = [];
+    this.animTime = 0;
+  }
+  draw(ctx2, W, H, mx, my) {
+    this.animTime += 1 / 60;
+    this.updateButtons(W, H, mx, my);
+    const grad = ctx2.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, Math.max(W, H) * 0.7);
+    grad.addColorStop(0, "#1a1d24");
+    grad.addColorStop(1, "#0a0a0a");
+    ctx2.fillStyle = grad;
+    ctx2.fillRect(0, 0, W, H);
+    const t = this.animTime;
+    ctx2.save();
+    ctx2.globalAlpha = 0.15;
+    for (let i = 0; i < 40; i++) {
+      const px = (i * 137.5 + t * 20) % W;
+      const py = (i * 73.3 + t * 15) % H;
+      ctx2.fillStyle = "#fbbf24";
+      ctx2.fillRect(px, py, 2, 2);
+    }
+    ctx2.restore();
+    ctx2.fillStyle = "#fbbf24";
+    ctx2.font = "bold 56px monospace";
+    ctx2.textAlign = "center";
+    ctx2.textBaseline = "middle";
+    ctx2.fillText("\u641C \xB7 \u6253 \xB7 \u64A4", W / 2, H * 0.28);
+    ctx2.fillStyle = "#e5e7eb";
+    ctx2.font = "16px monospace";
+    ctx2.fillText("Top-Down \u6218\u672F\u64A4\u79BB Demo", W / 2, H * 0.28 + 46);
+    ctx2.fillStyle = "#6b7280";
+    ctx2.font = "12px monospace";
+    ctx2.fillText("\u5728\u5371\u9669\u533A\u57DF\u641C\u522E\u7269\u8D44  \xB7  \u51FB\u9000\u654C\u4EBA  \xB7  \u643A\u5E26\u6218\u5229\u54C1\u64A4\u79BB", W / 2, H * 0.28 + 72);
+    for (const b of this.buttons) {
+      if (!b.enabled) {
+        ctx2.globalAlpha = 0.4;
+      }
+      ctx2.fillStyle = b.hover && b.enabled ? "#fbbf24" : "#1f2937";
+      ctx2.fillRect(b.x, b.y, b.w, b.h);
+      ctx2.strokeStyle = b.hover && b.enabled ? "#fde047" : "#374151";
+      ctx2.lineWidth = b.hover && b.enabled ? 2 : 1;
+      ctx2.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
+      ctx2.fillStyle = b.hover && b.enabled ? "#0a0a0a" : b.enabled ? "#e5e7eb" : "#4b5563";
+      ctx2.font = "bold 18px monospace";
+      ctx2.textAlign = "center";
+      ctx2.textBaseline = "middle";
+      ctx2.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2 - 8);
+      if (b.enabled) {
+        ctx2.fillStyle = b.hover ? "#1f2937" : "#6b7280";
+        ctx2.font = "11px monospace";
+        const hint = b.key === "start" ? "\u5F00\u542F\u65B0\u4E00\u5C40\u884C\u52A8" : b.key === "continue" ? "\u7EE7\u7EED\u4E0A\u6B21\u7684\u4ED3\u5E93\u8FDB\u5EA6" : "\u6E05\u9664\u6240\u6709\u6570\u636E\u91CD\u65B0\u5F00\u59CB";
+        ctx2.fillText(hint, b.x + b.w / 2, b.y + b.h / 2 + 14);
+      }
+      ctx2.globalAlpha = 1;
+    }
+    ctx2.fillStyle = "#4b5563";
+    ctx2.font = "11px monospace";
+    ctx2.textAlign = "center";
+    ctx2.textBaseline = "bottom";
+    ctx2.fillText("WASD \u79FB\u52A8 \xB7 \u9F20\u6807\u7784\u51C6\u5C04\u51FB \xB7 F \u641C\u522E \xB7 TAB \u80CC\u5305 \xB7 R \u6362\u5F39", W / 2, H - 16);
+    if (this.showResetConfirm) {
+      ctx2.fillStyle = "rgba(0,0,0,0.85)";
+      ctx2.fillRect(0, 0, W, H);
+      const boxW = Math.min(420, W - 40);
+      const boxH = 220;
+      const bx = (W - boxW) / 2;
+      const by = (H - boxH) / 2;
+      ctx2.fillStyle = "#1a1d24";
+      ctx2.fillRect(bx, by, boxW, boxH);
+      ctx2.strokeStyle = "#ef4444";
+      ctx2.lineWidth = 2;
+      ctx2.strokeRect(bx + 1, by + 1, boxW - 2, boxH - 2);
+      ctx2.fillStyle = "#ef4444";
+      ctx2.font = "bold 22px monospace";
+      ctx2.textAlign = "center";
+      ctx2.textBaseline = "top";
+      ctx2.fillText("\u786E\u8BA4\u91CD\u7F6E\u6240\u6709\u5B58\u6863\uFF1F", W / 2, by + 36);
+      ctx2.fillStyle = "#9ca3af";
+      ctx2.font = "13px monospace";
+      ctx2.fillText("\u4ED3\u5E93\u7269\u54C1\u3001\u8D44\u91D1\u3001\u914D\u88C5\u90FD\u5C06\u88AB\u6E05\u9664\uFF0C", W / 2, by + 78);
+      ctx2.fillText("\u6062\u590D\u5230\u521D\u59CB\u72B6\u6001\u3002\u6B64\u64CD\u4F5C\u65E0\u6CD5\u64A4\u9500\u3002", W / 2, by + 100);
+      for (const b of this.confirmButtons) {
+        ctx2.fillStyle = b.hover ? b.key === "yes" ? "#ef4444" : "#6b7280" : "#1f2937";
+        ctx2.fillRect(b.x, b.y, b.w, b.h);
+        ctx2.strokeStyle = b.hover ? "#fde047" : "#374151";
+        ctx2.lineWidth = 1.5;
+        ctx2.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
+        ctx2.fillStyle = b.hover ? "#ffffff" : "#e5e7eb";
+        ctx2.font = "bold 15px monospace";
+        ctx2.textBaseline = "middle";
+        ctx2.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2);
+      }
+    }
+  }
+  updateButtons(W, H, mx, my) {
+    const hasSave = hasExistingSave();
+    const bw = Math.min(280, W * 0.6);
+    const bh = 72;
+    const gap = 18;
+    const totalH = bh * 3 + gap * 2;
+    const startY = H * 0.42;
+    const bx = (W - bw) / 2;
+    this.buttons = [
+      { label: "\u25B6  \u5F00\u59CB\u6E38\u620F", key: "start", enabled: true, x: bx, y: startY, w: bw, h: bh, hover: false },
+      { label: "\u21BB  \u7EE7\u7EED\u6E38\u620F", key: "continue", enabled: hasSave, x: bx, y: startY + bh + gap, w: bw, h: bh, hover: false },
+      { label: "\u2715  \u91CD\u7F6E\u5B58\u6863", key: "reset", enabled: hasSave, x: bx, y: startY + (bh + gap) * 2, w: bw, h: bh, hover: false }
+    ];
+    for (const b of this.buttons) {
+      b.hover = b.enabled && mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h;
+    }
+    if (this.showResetConfirm) {
+      const boxW = Math.min(420, W - 40);
+      const boxH = 220;
+      const bx2 = (W - boxW) / 2;
+      const by = (H - boxH) / 2;
+      const btnW = 150, btnH = 44;
+      const btnY = by + boxH - 70;
+      this.confirmButtons = [
+        { label: "\u786E\u8BA4\u91CD\u7F6E", key: "yes", x: bx2 + boxW / 2 - btnW - 10, y: btnY, w: btnW, h: btnH, hover: false },
+        { label: "\u53D6\u6D88", key: "no", x: bx2 + boxW / 2 + 10, y: btnY, w: btnW, h: btnH, hover: false }
+      ];
+      for (const b of this.confirmButtons) {
+        b.hover = mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h;
+      }
+    }
+  }
+  handleClick(mx, my) {
+    if (this.showResetConfirm) {
+      for (const b of this.confirmButtons) {
+        if (mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h) {
+          if (b.key === "yes") {
+            resetAllProgress();
+            this.showResetConfirm = false;
+            this.audio.pickup();
+            return "start";
+          } else {
+            this.showResetConfirm = false;
+            this.audio.empty();
+            return null;
+          }
+        }
+      }
+      return null;
+    }
+    for (const b of this.buttons) {
+      if (!b.enabled) continue;
+      if (mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h) {
+        if (b.key === "reset") {
+          this.showResetConfirm = true;
+          return null;
+        }
+        this.audio.pickup();
+        return b.key;
+      }
+    }
+    return null;
+  }
+};
 
 // src/ts/ui/MobileControls.ts
 var MobileControls = class {
@@ -2974,10 +3241,11 @@ var audio = new Audio();
 audio.resume();
 var input = new Input(canvas);
 var mobileControls = input.isTouchDevice ? new MobileControls(canvas, input) : null;
-var phase = "prepare";
+var phase = "menu";
 var world = null;
 var renderer = new Renderer(ctx, canvas);
 var hud = new HUD();
+var mainMenu = new MainMenu(audio);
 var prepareUI = new PrepareUI(audio);
 var resultUI = new ResultUI();
 var inventoryPanel = new InventoryPanel();
@@ -2994,6 +3262,31 @@ var isExtracting = false;
 var interactHoldTime = 0;
 var interactingContainer = null;
 var lastResult = null;
+function enterPrepare(newRun) {
+  phase = "prepare";
+  bagOpen = false;
+  world = null;
+  const warehouse = loadWarehouse();
+  const wId = warehouse.items.find((i) => {
+    const d = ALL_ITEMS[i.itemId];
+    return d && d.kind === "weapon";
+  })?.itemId ?? "pistol";
+  const armIds = warehouse.items.filter((i) => {
+    const d = ALL_ITEMS[i.itemId];
+    return d && d.kind === "armor";
+  }).map((i) => i.itemId);
+  const meds = warehouse.items.filter((i) => {
+    const d = ALL_ITEMS[i.itemId];
+    return d && d.kind === "medkit";
+  }).map((i) => i.itemId);
+  currentLoadout = {
+    weaponId: wId,
+    armorIds: armIds.slice(0, 2),
+    ammo: {},
+    medkitIds: meds.slice(0, 2)
+  };
+  markPlayed();
+}
 function startSession() {
   world = new World(audio, loop);
   world.startNewSession(currentLoadout);
@@ -3058,7 +3351,15 @@ function update(dt) {
     if (vx > 0.3) input.pressVirtualKey("d");
     else input.releaseVirtualKey("d");
   }
-  if (phase === "prepare") {
+  if (phase === "menu") {
+    if (mobileControls) mobileControls.setVisible(false);
+    if (input.mouseJustPressed) {
+      const action = mainMenu.handleClick(input.mouseX, input.mouseY);
+      if (action === "start" || action === "continue") {
+        enterPrepare(action === "start");
+      }
+    }
+  } else if (phase === "prepare") {
     if (mobileControls) mobileControls.setVisible(false);
     for (let i = 1; i <= 9; i++) {
       if (input.wasPressed(String(i))) {
@@ -3067,6 +3368,14 @@ function update(dt) {
     }
     if (input.wasPressed("enter")) {
       startSession();
+    }
+    if (input.mouseJustPressed) {
+      const action = prepareUI.handleClick(currentLoadout, input.mouseX, input.mouseY);
+      if (action === "enter") startSession();
+      else if (action === "menu") {
+        phase = "menu";
+        world = null;
+      }
     }
   } else if (phase === "infiltrate" && world) {
     if (input.wasPressed("tab") || input.wasPressed("escape")) {
@@ -3122,7 +3431,7 @@ function update(dt) {
     interactingContainer = container;
   } else if (phase === "result") {
     if (input.wasPressed("enter")) {
-      phase = "prepare";
+      phase = "menu";
       world = null;
     }
   }
@@ -3131,8 +3440,10 @@ function update(dt) {
 function render(alpha) {
   ctx.fillStyle = "#0a0a0a";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  if (phase === "prepare") {
-    prepareUI.draw(ctx, canvas.width, canvas.height, currentLoadout);
+  if (phase === "menu") {
+    mainMenu.draw(ctx, canvas.width, canvas.height, input.mouseX, input.mouseY);
+  } else if (phase === "prepare") {
+    prepareUI.draw(ctx, canvas.width, canvas.height, currentLoadout, input.mouseX, input.mouseY);
   } else if (phase === "infiltrate" && world) {
     renderer.draw(world);
     const W = canvas.width;
